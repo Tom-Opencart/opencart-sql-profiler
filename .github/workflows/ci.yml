@@ -10,6 +10,9 @@ jobs:
   validate:
     name: PHP Lint, XML & Regex Validation
     runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        php: ['7.1', '7.4', '8.1', '8.2']
 
     steps:
       - name: Checkout Code
@@ -18,8 +21,7 @@ jobs:
       - name: Setup PHP
         uses: shivammathur/setup-php@v2
         with:
-          php-version: '7.4'
-          tools: phpunit
+          php-version: ${{ matrix.php }}
 
       - name: PHP Syntax Check (Lint)
         run: |
