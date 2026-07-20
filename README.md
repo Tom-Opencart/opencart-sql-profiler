@@ -1,5 +1,7 @@
 # OpenCart Database Query Profiler
 
+[![](https://img.shields.io/badge/📥_Скачать-opencart__query__profiler.ocmod.zip-28a745?style=for-the-badge&logo=opencart)](https://github.com/Tom-Opencart/opencart-sql-profiler/releases/latest/download/opencart_query_profiler.ocmod.zip)
+
 ![OpenCart 3.x](https://img.shields.io/badge/OpenCart-3.x-blue.svg)
 ![ocStore 3.x](https://img.shields.io/badge/ocStore-3.x-green.svg)
 ![PHP CI Matrix](https://img.shields.io/badge/PHP%20CI-7.1%20%7C%207.4%20%7C%208.1%20%7C%208.2-777BB4.svg)
@@ -61,7 +63,7 @@
 ## 📦 Установка
 
 1. **Создайте резервную копию** базы данных и файлов сайта.
-2. Скачайте архив релиза **`opencart_query_profiler.ocmod.zip`**.
+2. [**Скачайте архив opencart_query_profiler.ocmod.zip**](https://github.com/Tom-Opencart/opencart-sql-profiler/releases/latest/download/opencart_query_profiler.ocmod.zip).
 3. Перейдите в панель управления OpenCart: **Модули / Расширения -> Установка расширений**.
 4. Загрузите файл `opencart_query_profiler.ocmod.zip`.
 5. Перейдите в **Менеджер модификаций** и нажмите кнопку **Обновить** (Clear & Refresh cache).
@@ -153,7 +155,7 @@
 
 ## 🔄 Обновление
 
-1. Скачайте свежий архив `opencart_query_profiler.ocmod.zip`.
+1. [Скачайте свежий архив opencart_query_profiler.ocmod.zip](https://github.com/Tom-Opencart/opencart-sql-profiler/releases/latest/download/opencart_query_profiler.ocmod.zip).
 2. Загрузите его через **Установка расширений** (с перезаписью).
 3. Обновите кэш модификаторов в **Менеджере модификаций**.
 4. Очистите системный кэш Twig.
