@@ -3,6 +3,7 @@
   <div class="page-header">
     <div class="container-fluid">
       <div class="pull-right">
+        <a href="{{ export_ai_action }}" data-toggle="tooltip" title="{{ text_export_ai }}" class="btn btn-primary" style="background-color: #6f42c1; border-color: #6435c9;"><i class="fa fa-magic"></i> {{ text_export_ai }}</a>
         <a href="{{ export_full_action }}" data-toggle="tooltip" title="{{ text_export_full }}" class="btn btn-info"><i class="fa fa-download"></i> {{ text_export_full }}</a>
         <a href="{{ export_critical_action }}" data-toggle="tooltip" title="{{ text_export_critical }}" class="btn btn-warning"><i class="fa fa-download"></i> {{ text_export_critical }}</a>
         <a href="{{ purge_action }}" data-toggle="tooltip" title="{{ button_purge }}" class="btn btn-danger" onclick="return confirm('{{ text_confirm }}');"><i class="fa fa-trash"></i> {{ button_purge }}</a>

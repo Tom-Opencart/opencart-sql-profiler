@@ -7,7 +7,6 @@ class ControllerToolSqlProfiler extends Controller {
 
 		$this->document->setTitle($this->language->get('heading_title'));
 
-		// Проверка прав доступа: свой ключ 'tool/sql_profiler' с фоллбэком на системный 'tool/log'
 		if (!$this->user->hasPermission('access', 'tool/sql_profiler') && !$this->user->hasPermission('access', 'tool/log')) {
 			$this->session->data['error'] = $this->language->get('error_permission');
 			$this->response->redirect($this->url->link('common/dashboard', 'user_token=' . $this->session->data['user_token'], true));
@@ -30,6 +29,7 @@ class ControllerToolSqlProfiler extends Controller {
 		$data['purge_action'] = $this->url->link('tool/sql_profiler/purge', 'user_token=' . $this->session->data['user_token'], true);
 		$data['export_full_action'] = $this->url->link('tool/sql_profiler/export', 'user_token=' . $this->session->data['user_token'] . '&mode=full', true);
 		$data['export_critical_action'] = $this->url->link('tool/sql_profiler/export', 'user_token=' . $this->session->data['user_token'] . '&mode=critical', true);
+		$data['export_ai_action'] = $this->url->link('tool/sql_profiler/export', 'user_token=' . $this->session->data['user_token'] . '&mode=ai', true);
 
 		if (isset($this->session->data['error'])) {
 			$data['error_warning'] = $this->session->data['error'];
@@ -157,7 +157,67 @@ class ControllerToolSqlProfiler extends Controller {
 		$export_mode = isset($this->request->get['mode']) ? $this->request->get['mode'] : 'full';
 
 		if (file_exists($log_filepath) && filesize($log_filepath) > 0) {
-			if ($export_mode == 'critical') {
+			if ($export_mode == 'ai') {
+				// Генерация системного промпта для ИИ (Markdown)
+				$raw_content = file_get_contents($log_filepath);
+				$sections = explode('==================================================', $raw_content);
+
+				$ai_prompt = "# 🤖 Запрос на анализ производительности SQL в OpenCart\n\n";
+				$ai_prompt .= "Ты — эксперт по оптимизации баз данных MySQL и архитектуре OpenCart 3.x / ocStore.\n";
+				$ai_prompt .= "Ниже предоставлен структурированный лог медленных SQL-запросов, зафиксированных профилировщиком OpenCart Database Query Profiler.\n\n";
+				$ai_prompt .= "### 📋 Твоя задача:\n";
+				$ai_prompt .= "1. Проанализируй каждый представленный медленный запрос.\n";
+				$ai_prompt .= "2. Определи **причину задержки** (отсутствие индексов, тяжелые подзапросы, неэффективные JOIN, отсутствие LIMIT).\n";
+				$ai_prompt .= "3. Напиши **готовое решение**:\n";
+				$ai_prompt .= "   - Команду добавления индексов: `ALTER TABLE " . DB_PREFIX . "... ADD INDEX ...` (с учётом префикса `" . DB_PREFIX . "`).\n";
+				$ai_prompt .= "   - Способы оптимизации метода модели OpenCart.\n";
+				$ai_prompt .= "   - Рекомендации по кэшированию.\n\n";
+				$ai_prompt .= "=====================================================\n";
+				$ai_prompt .= "## 📊 Данные медленных запросов OpenCart\n";
+				$ai_prompt .= "Дата генерации: " . date('Y-m-d H:i:s') . "\n";
+				$ai_prompt .= "=====================================================\n\n";
+
+				$query_num = 1;
+				foreach ($sections as $section) {
+					$section = trim($section);
+					if (empty($section)) continue;
+
+					preg_match('/Request URI:\s*(.*?)\n/i', $section, $uri_match);
+					preg_match('/Page Generation:\s*~(.*?)\n/i', $section, $page_match);
+					preg_match('/Database Time:\s*(.*?)\n/i', $section, $db_match);
+					preg_match('/Total Queries:\s*(.*?)\n/i', $section, $count_match);
+
+					$request_uri = isset($uri_match[1]) ? trim($uri_match[1]) : 'N/A';
+					$page_time = isset($page_match[1]) ? trim($page_match[1]) : 'N/A';
+					$db_time = isset($db_match[1]) ? trim($db_match[1]) : 'N/A';
+					$total_queries = isset($count_match[1]) ? trim($count_match[1]) : '0';
+
+					preg_match_all('/--- QUERY #\d+ ---\s*\nDuration:\s*([\d\.]+)\s*ms\s*\nCaller:\s*(.*?)\s*\nSQL:\s*(.*?)(?=\n--- QUERY|\n$)/su', $section, $matches, PREG_SET_ORDER);
+
+					foreach ($matches as $m) {
+						$duration_ms = (float)$m[1];
+						$caller = trim($m[2]);
+						$sql_text = trim($m[3]);
+
+						$ai_prompt .= "### 🔴 Запрос #{$query_num} [Длительность: {$duration_ms} мс]\n";
+						$ai_prompt .= "- **Страница:** `{$request_uri}`\n";
+						$ai_prompt .= "- **Источник в OpenCart:** `{$caller}`\n";
+						$ai_prompt .= "- **Контекст страницы:** Время генерации ~{$page_time} | Время БД: {$db_time} | Запросов на странице: {$total_queries}\n\n";
+						$ai_prompt .= "```sql\n{$sql_text}\n```\n\n";
+						$ai_prompt .= "---\n\n";
+						$query_num++;
+					}
+				}
+
+				if ($query_num === 1) {
+					$ai_prompt .= "Медленные запросы не обнаружены.\n";
+				}
+
+				$download_name = 'sql_profiler_ai_prompt_' . date('Y-m-d_H-i-s') . '.md';
+				$this->response->addheader('Content-Type: text/markdown; charset=utf-8');
+				$this->response->addheader('Content-Disposition: attachment; filename="' . $download_name . '"');
+				$this->response->setOutput($ai_prompt);
+			} elseif ($export_mode == 'critical') {
 				$raw_content = file_get_contents($log_filepath);
 				$sections = explode('==================================================', $raw_content);
 				
