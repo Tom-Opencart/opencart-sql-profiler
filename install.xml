@@ -2,7 +2,7 @@
 <modification>
     <name>OpenCart Database Query Profiler</name>
     <code>opencart_query_profiler</code>
-    <version>2.0.0</version>
+    <version>2.1.0</version>
     <author>Tom</author>
     <link>https://opencartforum.com.ru/</link>
 
@@ -62,15 +62,39 @@ $_['text_sql_profiler']           = 'Профилировщик SQL';
 		$threshold_ms = defined('CONFIG_DB_PROFILER_THRESHOLD') ? (float)CONFIG_DB_PROFILER_THRESHOLD : 10.0;
 
 		if ($is_profiler_enabled && ($execution_duration * 1000) >= $threshold_ms) {
-			// Умный стек вызовов: ищет реальный контроллер или модель OpenCart (пропуская системные обёртки)
+			// Умный стек вызовов: пропуск системных прослоек OpenCart (DB, Proxy, Loader, Event)
 			$trace_info = debug_backtrace(DEBUG_BACKTRACE_IGNORE_ARGS, 10);
 			$origin_file = 'N/A';
 			$origin_caller = 'N/A';
 
+			$skip_classes = array('DB', 'Proxy', 'Loader', 'Event');
+			$skip_files = array('/system/library/db.php', '/system/library/db/', '/system/engine/proxy.php', '/system/engine/loader.php', '/system/engine/event.php');
+
 			foreach ($trace_info as $frame) {
-				if (isset($frame['file']) && strpos($frame['file'], 'system/library/db') === false && strpos($frame['file'], 'DB\\') === false) {
+				$frame_file = isset($frame['file']) ? str_replace('\\', '/', $frame['file']) : '';
+				$frame_class = isset($frame['class']) ? $frame['class'] : '';
+
+				$should_skip = false;
+
+				foreach ($skip_files as $skip_file) {
+					if ($frame_file !== '' && strpos($frame_file, $skip_file) !== false) {
+						$should_skip = true;
+						break;
+					}
+				}
+
+				if (!$should_skip) {
+					foreach ($skip_classes as $skip_class) {
+						if ($frame_class === $skip_class || strpos($frame_class, $skip_class . '\\') === 0) {
+							$should_skip = true;
+							break;
+						}
+					}
+				}
+
+				if (!$should_skip && $frame_file !== '') {
 					$origin_file = $frame['file'];
-					if (isset($frame['class']) && strpos($frame['class'], 'DB') === false) {
+					if (isset($frame['class'])) {
 						$origin_caller = $frame['class'] . '::' . $frame['function'];
 					} elseif (isset($frame['function'])) {
 						$origin_caller = $frame['function'];
@@ -82,8 +106,8 @@ $_['text_sql_profiler']           = 'Профилировщик SQL';
 			$base_directory = str_replace('system/', '', DIR_SYSTEM);
 			$relative_path = str_replace(array($base_directory, DIR_MODIFICATION), array('', 'MODIFICATION/'), $origin_file);
 
-			// Маскирование персональных и конфиденциальных данных в SQL
-			$sanitized_sql = preg_replace('/\'[^\']+\'/u', '\'[REDACTED]\'', $sql);
+			// Полноценное маскирование строковых литералов (включая экранированные кавычки)
+			$sanitized_sql = preg_replace("/'(?:\\\\.|''|[^'])*'/s", "'[REDACTED]'", $sql);
 
 			$this->profile_records[] = array(
 				'statement' => $sanitized_sql,
@@ -110,15 +134,17 @@ $_['text_sql_profiler']           = 'Профилировщик SQL';
 			}
 		}
 
-		// Точный расчёт генерации страницы от первого миллисекунда HTTP запроса
+		// Точный расчёт генерации страницы от первой миллисекунды HTTP запроса
 		$request_start = isset($_SERVER['REQUEST_TIME_FLOAT']) ? $_SERVER['REQUEST_TIME_FLOAT'] : $this->connection_timestamp;
 		$total_page_duration = round((microtime(true) - $request_start) * 1000, 2);
 		$total_db_duration = round($this->accumulated_db_duration * 1000, 2);
 
-		// Запись в надежном формате JSON Lines (1 строка = 1 JSON объект)
+		// Формирование JSONL записей
 		$log_buffer = '';
+		$json_flags = defined('JSON_INVALID_UTF8_SUBSTITUTE') ? JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE : JSON_UNESCAPED_UNICODE;
+
 		foreach ($this->profile_records as $record) {
-			$log_buffer .= json_encode(array(
+			$encoded = json_encode(array(
 				'timestamp'     => date('Y-m-d H:i:s'),
 				'uri'           => $current_uri,
 				'page_time'     => $total_page_duration,
@@ -127,17 +153,42 @@ $_['text_sql_profiler']           = 'Профилировщик SQL';
 				'duration'      => $record['duration'],
 				'caller'        => $record['origin'],
 				'sql'           => $record['statement']
-			), JSON_UNESCAPED_UNICODE) . "\n";
+			), $json_flags);
+
+			if ($encoded !== false && !empty($encoded)) {
+				$log_buffer .= $encoded . "\n";
+			}
 		}
 
-		// Атомарная ротация лога при превышении 5 МБ
+		if (empty($log_buffer)) {
+			return;
+		}
+
+		// Атомарная ротация под единой файловой блокировкой LOCK_EX
 		$target_logfile = DIR_LOGS . 'db_profiler.log';
-		clearstatcache(true, $target_logfile);
-		if (file_exists($target_logfile) && filesize($target_logfile) > 5242880) {
-			@rename($target_logfile, $target_logfile . '.old');
-		}
+		$lock_filepath = $target_logfile . '.lock';
+		$lock_handle = @fopen($lock_filepath, 'c');
 
-		file_put_contents($target_logfile, $log_buffer, FILE_APPEND | FILE_LOCK_EX);
+		if ($lock_handle && flock($lock_handle, LOCK_EX)) {
+			clearstatcache(true, $target_logfile);
+
+			$current_size = file_exists($target_logfile) ? filesize($target_logfile) : 0;
+
+			if ($current_size + strlen($log_buffer) > 5242880) {
+				$old_logfile = $target_logfile . '.old';
+				if (file_exists($old_logfile)) {
+					@unlink($old_logfile);
+				}
+				if (file_exists($target_logfile)) {
+					@rename($target_logfile, $old_logfile);
+				}
+			}
+
+			file_put_contents($target_logfile, $log_buffer, FILE_APPEND);
+
+			flock($lock_handle, LOCK_UN);
+			fclose($lock_handle);
+		}
 	}
 
 ]]></add>

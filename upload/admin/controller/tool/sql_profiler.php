@@ -10,6 +10,7 @@ class ControllerToolSqlProfiler extends Controller {
 		if (!$this->user->hasPermission('access', 'tool/sql_profiler') && !$this->user->hasPermission('access', 'tool/log')) {
 			$this->session->data['error'] = $this->language->get('error_permission');
 			$this->response->redirect($this->url->link('common/dashboard', 'user_token=' . $this->session->data['user_token'], true));
+			return;
 		}
 
 		// Безопасный whitelist параметров URL
@@ -61,6 +62,7 @@ class ControllerToolSqlProfiler extends Controller {
 
 		$log_filepath = DIR_LOGS . 'db_profiler.log';
 		$profile_entries = array();
+		$max_entries_cap = 5000; // Ограничение объёма выгрузки для защиты памяти
 
 		if (file_exists($log_filepath)) {
 			clearstatcache(true, $log_filepath);
@@ -78,7 +80,7 @@ class ControllerToolSqlProfiler extends Controller {
 					if (empty($line) || $line[0] !== '{') continue;
 
 					$record = json_decode($line, true);
-					if (!$record || !isset($record['duration'])) continue;
+					if (!is_array($record) || !isset($record['duration'])) continue;
 
 					$duration_ms = (float)$record['duration'];
 
@@ -111,6 +113,10 @@ class ControllerToolSqlProfiler extends Controller {
 						'severity_class'  => $severity_class,
 						'severity_title'  => $severity_title
 					);
+
+					if (count($profile_entries) >= $max_entries_cap) {
+						break;
+					}
 				}
 				fclose($handle);
 			}
@@ -141,15 +147,21 @@ class ControllerToolSqlProfiler extends Controller {
 		if (!$this->user->hasPermission('modify', 'tool/sql_profiler') && !$this->user->hasPermission('modify', 'tool/log')) {
 			$this->session->data['error'] = $this->language->get('error_permission');
 			$this->response->redirect($this->url->link('tool/sql_profiler', 'user_token=' . $this->session->data['user_token'], true));
+			return;
 		}
 
 		$log_filepath = DIR_LOGS . 'db_profiler.log';
-		$export_mode = isset($this->request->get['mode']) ? $this->request->get['mode'] : 'log';
-		$filter_mode = isset($this->request->get['filter']) ? $this->request->get['filter'] : 'all';
+		
+		// Whitelist проверка параметров экспорта
+		$mode_input = isset($this->request->get['mode']) ? $this->request->get['mode'] : 'log';
+		$filter_input = isset($this->request->get['filter']) ? $this->request->get['filter'] : 'all';
+
+		$export_mode = in_array($mode_input, array('log', 'ai'), true) ? $mode_input : 'log';
+		$filter_mode = in_array($filter_input, array('all', 'critical'), true) ? $filter_input : 'all';
 
 		if (file_exists($log_filepath) && filesize($log_filepath) > 0) {
 			if ($export_mode == 'ai') {
-				// Генерация системного промпта для ИИ из JSONL данных
+				// Генерация промпта для ИИ
 				$ai_prompt = "# 🤖 Запрос на анализ производительности SQL в OpenCart\n\n";
 				$ai_prompt .= "Ты — эксперт по оптимизации баз данных MySQL и архитектуре OpenCart 3.x / ocStore.\n";
 				$ai_prompt .= "Ниже предоставлен структурированный лог медленных SQL-запросов (с маскированными персональными данными).\n\n";
@@ -173,7 +185,7 @@ class ControllerToolSqlProfiler extends Controller {
 						if (empty($line) || $line[0] !== '{') continue;
 
 						$record = json_decode($line, true);
-						if (!$record || !isset($record['duration'])) continue;
+						if (!is_array($record) || !isset($record['duration'])) continue;
 
 						$duration_ms = (float)$record['duration'];
 						if ($filter_mode == 'critical' && $duration_ms < 100) continue;
@@ -205,14 +217,38 @@ class ControllerToolSqlProfiler extends Controller {
 				$this->response->addheader('Content-Disposition: attachment; filename="' . $download_name . '"');
 				$this->response->setOutput($ai_prompt);
 			} else {
-				$download_name = ($filter_mode == 'critical' ? 'critical_sql_queries_' : 'db_profiler_full_') . date('Y-m-d_H-i-s') . '.log';
-				$this->response->addheader('Content-Type: application/octet-stream');
-				$this->response->addheader('Content-Disposition: attachment; filename="' . $download_name . '"');
-				$this->response->setOutput(file_get_contents($log_filepath));
+				// Исправлено: Режим экспорта лога С УЧЁТОМ АКТИВНОГО ФИЛЬТРА (all vs critical)
+				if ($filter_mode == 'critical') {
+					$output_buffer = '';
+					$handle = @fopen($log_filepath, 'r');
+					if ($handle) {
+						while (($line = fgets($handle)) !== false) {
+							$raw_line = trim($line);
+							if (empty($raw_line) || $raw_line[0] !== '{') continue;
+
+							$rec = json_decode($raw_line, true);
+							if (is_array($rec) && isset($rec['duration']) && (float)$rec['duration'] >= 100) {
+								$output_buffer .= $line;
+							}
+						}
+						fclose($handle);
+					}
+
+					$download_name = 'critical_sql_queries_' . date('Y-m-d_H-i-s') . '.log';
+					$this->response->addheader('Content-Type: application/octet-stream');
+					$this->response->addheader('Content-Disposition: attachment; filename="' . $download_name . '"');
+					$this->response->setOutput($output_buffer);
+				} else {
+					$download_name = 'db_profiler_full_' . date('Y-m-d_H-i-s') . '.log';
+					$this->response->addheader('Content-Type: application/octet-stream');
+					$this->response->addheader('Content-Disposition: attachment; filename="' . $download_name . '"');
+					$this->response->setOutput(file_get_contents($log_filepath));
+				}
 			}
 		} else {
 			$this->session->data['error'] = $this->language->get('text_empty');
 			$this->response->redirect($this->url->link('tool/sql_profiler', 'user_token=' . $this->session->data['user_token'], true));
+			return;
 		}
 	}
 
@@ -221,16 +257,18 @@ class ControllerToolSqlProfiler extends Controller {
 
 		if (!$this->user->hasPermission('modify', 'tool/sql_profiler') && !$this->user->hasPermission('modify', 'tool/log')) {
 			$this->session->data['error'] = $this->language->get('error_permission');
-		} else {
-			$log_filepath = DIR_LOGS . 'db_profiler.log';
+			$this->response->redirect($this->url->link('tool/sql_profiler', 'user_token=' . $this->session->data['user_token'], true));
+			return;
+		}
 
-			if (file_exists($log_filepath)) {
-				$fp = @fopen($log_filepath, 'w+');
-				if ($fp) {
-					fclose($fp);
-				}
-				$this->session->data['success'] = $this->language->get('text_success');
+		$log_filepath = DIR_LOGS . 'db_profiler.log';
+
+		if (file_exists($log_filepath)) {
+			$fp = @fopen($log_filepath, 'w+');
+			if ($fp) {
+				fclose($fp);
 			}
+			$this->session->data['success'] = $this->language->get('text_success');
 		}
 
 		$this->response->redirect($this->url->link('tool/sql_profiler', 'user_token=' . $this->session->data['user_token'], true));
