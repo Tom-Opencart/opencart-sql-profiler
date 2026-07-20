@@ -1,0 +1,85 @@
+name: CI Smoke Tests & Validation
+
+on:
+  push:
+    branches: [ master ]
+  pull_request:
+    branches: [ master ]
+
+jobs:
+  validate:
+    name: PHP Lint, XML & Regex Validation
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Setup PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '7.4'
+          tools: phpunit
+
+      - name: PHP Syntax Check (Lint)
+        run: |
+          find upload/ -type f -name "*.php" -exec php -l {} \;
+
+      - name: Validate install.xml XML Structure
+        run: |
+          php -r '
+          $xml = file_get_contents("install.xml");
+          $doc = @simplexml_load_string($xml);
+          if ($doc === false) {
+              echo "Error: install.xml is not valid XML!\n";
+              exit(1);
+          }
+          echo "install.xml is valid XML!\n";
+          '
+
+      - name: Test SQL String Literal Sanitization Regex
+        run: |
+          php -r '
+          $pattern = "/'\''(?:\\\\.|'\''\''|[^'\''])*'\''/s";
+          
+          $test1 = "SELECT * FROM oc_customer WHERE email = '\''john@example.com'\''";
+          $res1 = preg_replace($pattern, "'\''[REDACTED]'\''", $test1);
+          if ($res1 !== "SELECT * FROM oc_customer WHERE email = '\''[REDACTED]'\''") {
+              echo "Failed Test 1: $res1\n"; exit(1);
+          }
+
+          $test2 = "SELECT * FROM oc_customer WHERE name = '\''O\\'\''Reilly'\''";
+          $res2 = preg_replace($pattern, "'\''[REDACTED]'\''", $test2);
+          if ($res2 !== "SELECT * FROM oc_customer WHERE name = '\''[REDACTED]'\''") {
+              echo "Failed Test 2: $res2\n"; exit(1);
+          }
+
+          echo "SQL Sanitization Regex tests passed successfully!\n";
+          '
+
+      - name: Validate OCMOD Zip Archive Structure
+        run: |
+          php -r '
+          $zipPath = "opencart_query_profiler.ocmod.zip";
+          if (!file_exists($zipPath)) {
+              echo "Error: Zip archive does not exist!\n";
+              exit(1);
+          }
+          $zip = new ZipArchive();
+          if ($zip->open($zipPath) !== TRUE) {
+              echo "Error: Cannot open zip archive!\n";
+              exit(1);
+          }
+          $hasInstallXml = false;
+          for ($i = 0; $i < $zip->numFiles; $i++) {
+              $filename = $zip->getNameIndex($i);
+              if ($filename === "install.xml") $hasInstallXml = true;
+          }
+          $zip->close();
+
+          if (!$hasInstallXml) {
+              echo "Error: OCMOD zip is missing root install.xml!\n";
+              exit(1);
+          }
+          echo "OCMOD Zip structure is valid!\n";
+          '
