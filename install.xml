@@ -2,7 +2,7 @@
 <modification>
     <name>OpenCart Database Query Profiler</name>
     <code>opencart_query_profiler</code>
-    <version>2.1.0</version>
+    <version>2.1.1</version>
     <author>Tom</author>
     <link>https://opencartforum.com.ru/</link>
 
@@ -62,43 +62,18 @@ $_['text_sql_profiler']           = 'Профилировщик SQL';
 		$threshold_ms = defined('CONFIG_DB_PROFILER_THRESHOLD') ? (float)CONFIG_DB_PROFILER_THRESHOLD : 10.0;
 
 		if ($is_profiler_enabled && ($execution_duration * 1000) >= $threshold_ms) {
-			// Умный стек вызовов: пропуск системных прослоек OpenCart (DB, Proxy, Loader, Event)
-			$trace_info = debug_backtrace(DEBUG_BACKTRACE_IGNORE_ARGS, 10);
-			$origin_file = 'N/A';
+			// Умный стек вызовов: точное определение файла вызова и поиск вызывающего метода
+			$trace_info = debug_backtrace(DEBUG_BACKTRACE_IGNORE_ARGS, 12);
+			$origin_file = isset($trace_info[0]['file']) ? $trace_info[0]['file'] : 'N/A';
 			$origin_caller = 'N/A';
 
 			$skip_classes = array('DB', 'Proxy', 'Loader', 'Event');
-			$skip_files = array('/system/library/db.php', '/system/library/db/', '/system/engine/proxy.php', '/system/engine/loader.php', '/system/engine/event.php');
 
 			foreach ($trace_info as $frame) {
-				$frame_file = isset($frame['file']) ? str_replace('\\', '/', $frame['file']) : '';
 				$frame_class = isset($frame['class']) ? $frame['class'] : '';
 
-				$should_skip = false;
-
-				foreach ($skip_files as $skip_file) {
-					if ($frame_file !== '' && strpos($frame_file, $skip_file) !== false) {
-						$should_skip = true;
-						break;
-					}
-				}
-
-				if (!$should_skip) {
-					foreach ($skip_classes as $skip_class) {
-						if ($frame_class === $skip_class || strpos($frame_class, $skip_class . '\\') === 0) {
-							$should_skip = true;
-							break;
-						}
-					}
-				}
-
-				if (!$should_skip && $frame_file !== '') {
-					$origin_file = $frame['file'];
-					if (isset($frame['class'])) {
-						$origin_caller = $frame['class'] . '::' . $frame['function'];
-					} elseif (isset($frame['function'])) {
-						$origin_caller = $frame['function'];
-					}
+				if ($frame_class !== '' && !in_array($frame_class, $skip_classes, true)) {
+					$origin_caller = $frame_class . '::' . (isset($frame['function']) ? $frame['function'] : 'N/A');
 					break;
 				}
 			}

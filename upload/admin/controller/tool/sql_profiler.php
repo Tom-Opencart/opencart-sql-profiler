@@ -62,7 +62,7 @@ class ControllerToolSqlProfiler extends Controller {
 
 		$log_filepath = DIR_LOGS . 'db_profiler.log';
 		$profile_entries = array();
-		$max_entries_cap = 5000; // Ограничение объёма выгрузки для защиты памяти
+		$max_entries_cap = 5000; // Ограничение объёма выгрузки самых СВЕЖИХ записей
 
 		if (file_exists($log_filepath)) {
 			clearstatcache(true, $log_filepath);
@@ -72,8 +72,10 @@ class ControllerToolSqlProfiler extends Controller {
 				$data['error_warning'] = sprintf($this->language->get('error_oversize'), basename($log_filepath), round($file_size / 1024 / 1024, 2) . ' МБ');
 			}
 
-			// Надежный построчный JSONL парсер (Memory-safe streaming)
+			// Использование SplQueue скользящего окна для хранения последних 5000 записей
+			$entries_queue = new SplQueue();
 			$handle = @fopen($log_filepath, 'r');
+
 			if ($handle) {
 				while (($line = fgets($handle)) !== false) {
 					$line = trim($line);
@@ -102,7 +104,7 @@ class ControllerToolSqlProfiler extends Controller {
 						$severity_title = $this->language->get('text_level_success');
 					}
 
-					$profile_entries[] = array(
+					$entries_queue->enqueue(array(
 						'request_uri'     => isset($record['uri']) ? $record['uri'] : 'N/A',
 						'page_time'       => isset($record['page_time']) ? $record['page_time'] . ' мс' : 'N/A',
 						'db_time'         => isset($record['db_time']) ? $record['db_time'] . ' мс' : 'N/A',
@@ -112,13 +114,15 @@ class ControllerToolSqlProfiler extends Controller {
 						'sql_statement'   => isset($record['sql']) ? $record['sql'] : '',
 						'severity_class'  => $severity_class,
 						'severity_title'  => $severity_title
-					);
+					));
 
-					if (count($profile_entries) >= $max_entries_cap) {
-						break;
+					if ($entries_queue->count() > $max_entries_cap) {
+						$entries_queue->dequeue();
 					}
 				}
 				fclose($handle);
+
+				$profile_entries = iterator_to_array($entries_queue, false);
 			}
 
 			if ($sort_direction == 'desc') {
@@ -161,10 +165,10 @@ class ControllerToolSqlProfiler extends Controller {
 
 		if (file_exists($log_filepath) && filesize($log_filepath) > 0) {
 			if ($export_mode == 'ai') {
-				// Генерация промпта для ИИ
+				// Генерация системного промпта для ИИ из JSONL данных
 				$ai_prompt = "# 🤖 Запрос на анализ производительности SQL в OpenCart\n\n";
 				$ai_prompt .= "Ты — эксперт по оптимизации баз данных MySQL и архитектуре OpenCart 3.x / ocStore.\n";
-				$ai_prompt .= "Ниже предоставлен структурированный лог медленных SQL-запросов (с маскированными персональными данными).\n\n";
+				$ai_prompt .= "Ниже предоставлен структурированный лог медленных SQL-запросов (с маскированными строковыми литералами).\n\n";
 				$ai_prompt .= "### 📋 Твоя задача:\n";
 				$ai_prompt .= "1. Проанализируй каждый представленный медленный запрос.\n";
 				$ai_prompt .= "2. Определи **причину задержки** (отсутствие индексов, тяжелые подзапросы, неэффективные JOIN, отсутствие LIMIT).\n";
@@ -217,7 +221,6 @@ class ControllerToolSqlProfiler extends Controller {
 				$this->response->addheader('Content-Disposition: attachment; filename="' . $download_name . '"');
 				$this->response->setOutput($ai_prompt);
 			} else {
-				// Исправлено: Режим экспорта лога С УЧЁТОМ АКТИВНОГО ФИЛЬТРА (all vs critical)
 				if ($filter_mode == 'critical') {
 					$output_buffer = '';
 					$handle = @fopen($log_filepath, 'r');
@@ -262,12 +265,21 @@ class ControllerToolSqlProfiler extends Controller {
 		}
 
 		$log_filepath = DIR_LOGS . 'db_profiler.log';
+		$old_filepath = $log_filepath . '.old';
+		$lock_filepath = $log_filepath . '.lock';
 
-		if (file_exists($log_filepath)) {
-			$fp = @fopen($log_filepath, 'w+');
-			if ($fp) {
-				fclose($fp);
+		$lock_handle = @fopen($lock_filepath, 'c');
+
+		if ($lock_handle && flock($lock_handle, LOCK_EX)) {
+			file_put_contents($log_filepath, '');
+
+			if (file_exists($old_filepath)) {
+				@unlink($old_filepath);
 			}
+
+			flock($lock_handle, LOCK_UN);
+			fclose($lock_handle);
+
 			$this->session->data['success'] = $this->language->get('text_success');
 		}
 
