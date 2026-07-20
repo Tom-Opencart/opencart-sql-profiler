@@ -2,7 +2,7 @@
 <modification>
     <name>OpenCart Database Query Profiler</name>
     <code>opencart_query_profiler</code>
-    <version>2.1.1</version>
+    <version>2.2.0</version>
     <author>Tom</author>
     <link>https://opencartforum.com.ru/</link>
 
@@ -15,6 +15,8 @@ $_['entry_db_profiler_status']    = 'Профилировщик SQL';
 $_['help_db_profiler_status']     = 'Включение логирования медленных SQL-запросов витрины';
 $_['entry_db_profiler_threshold'] = 'Порог SQL (мс)';
 $_['help_db_profiler_threshold']  = 'Минимальное время выполнения запроса в миллисекундах для записи в лог (по умолчанию: 10 мс)';
+$_['entry_db_profiler_maxsize']   = 'Лимит размера лога (МБ)';
+$_['help_db_profiler_maxsize']    = 'Максимальный размер файла лога в Мегабайтах до автоматической ротации (по умолчанию: 5 МБ)';
 ]]></add>
         </operation>
     </file>
@@ -139,7 +141,10 @@ $_['text_sql_profiler']           = 'Профилировщик SQL';
 			return;
 		}
 
-		// Атомарная ротация под единой файловой блокировкой LOCK_EX
+		// Динамическая ротация по настраиваемому лимиту (по умолчанию: 5 МБ)
+		$configured_max_mb = defined('CONFIG_DB_PROFILER_MAXSIZE') ? (float)CONFIG_DB_PROFILER_MAXSIZE : 5.0;
+		$max_size_bytes = $configured_max_mb * 1048576;
+
 		$target_logfile = DIR_LOGS . 'db_profiler.log';
 		$lock_filepath = $target_logfile . '.lock';
 		$lock_handle = @fopen($lock_filepath, 'c');
@@ -149,7 +154,7 @@ $_['text_sql_profiler']           = 'Профилировщик SQL';
 
 			$current_size = file_exists($target_logfile) ? filesize($target_logfile) : 0;
 
-			if ($current_size + strlen($log_buffer) > 5242880) {
+			if ($current_size + strlen($log_buffer) > $max_size_bytes) {
 				$old_logfile = $target_logfile . '.old';
 				if (file_exists($old_logfile)) {
 					@unlink($old_logfile);
@@ -177,6 +182,7 @@ $_['text_sql_profiler']           = 'Профилировщик SQL';
             <add position="before"><![CDATA[		if (!defined('CONFIG_DB_PROFILER_STATUS')) {
 			define('CONFIG_DB_PROFILER_STATUS', $this->config->get('config_db_profiler_status') !== null ? (int)$this->config->get('config_db_profiler_status') : 0);
 			define('CONFIG_DB_PROFILER_THRESHOLD', $this->config->get('config_db_profiler_threshold') !== null ? (float)$this->config->get('config_db_profiler_threshold') : 10.0);
+			define('CONFIG_DB_PROFILER_MAXSIZE', $this->config->get('config_db_profiler_maxsize') !== null ? (float)$this->config->get('config_db_profiler_maxsize') : 5.0);
 		}
 ]]></add>
         </operation>
@@ -196,6 +202,12 @@ $_['text_sql_profiler']           = 'Профилировщик SQL';
 			$data['config_db_profiler_threshold'] = $this->request->post['config_db_profiler_threshold'];
 		} else {
 			$data['config_db_profiler_threshold'] = $this->config->get('config_db_profiler_threshold') !== null ? $this->config->get('config_db_profiler_threshold') : '10';
+		}
+
+		if (isset($this->request->post['config_db_profiler_maxsize'])) {
+			$data['config_db_profiler_maxsize'] = $this->request->post['config_db_profiler_maxsize'];
+		} else {
+			$data['config_db_profiler_maxsize'] = $this->config->get('config_db_profiler_maxsize') !== null ? $this->config->get('config_db_profiler_maxsize') : '5';
 		}
 ]]></add>
         </operation>
@@ -229,6 +241,12 @@ $_['text_sql_profiler']           = 'Профилировщик SQL';
                   <label class="col-sm-2 control-label" for="input-db-profiler-threshold"><span data-toggle="tooltip" title="{{ help_db_profiler_threshold }}">{{ entry_db_profiler_threshold }}</span></label>
                   <div class="col-sm-10">
                     <input type="text" name="config_db_profiler_threshold" value="{{ config_db_profiler_threshold }}" placeholder="10" id="input-db-profiler-threshold" class="form-control" />
+                  </div>
+                </div>
+                <div class="form-group">
+                  <label class="col-sm-2 control-label" for="input-db-profiler-maxsize"><span data-toggle="tooltip" title="{{ help_db_profiler_maxsize }}">{{ entry_db_profiler_maxsize }}</span></label>
+                  <div class="col-sm-10">
+                    <input type="text" name="config_db_profiler_maxsize" value="{{ config_db_profiler_maxsize }}" placeholder="5" id="input-db-profiler-maxsize" class="form-control" />
                   </div>
                 </div>
 ]]></add>

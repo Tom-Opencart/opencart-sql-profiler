@@ -68,7 +68,10 @@ class ControllerToolSqlProfiler extends Controller {
 			clearstatcache(true, $log_filepath);
 			$file_size = filesize($log_filepath);
 
-			if ($file_size >= 5242880) { // 5MB Limit Warning
+			$configured_max_mb = defined('CONFIG_DB_PROFILER_MAXSIZE') ? (float)CONFIG_DB_PROFILER_MAXSIZE : 5.0;
+			$max_size_bytes = $configured_max_mb * 1048576;
+
+			if ($file_size >= $max_size_bytes) { // Предупреждение о предельном размере лога
 				$data['error_warning'] = sprintf($this->language->get('error_oversize'), basename($log_filepath), round($file_size / 1024 / 1024, 2) . ' МБ');
 			}
 
@@ -177,7 +180,7 @@ class ControllerToolSqlProfiler extends Controller {
 				$ai_prompt .= "   - Способы оптимизации метода модели OpenCart.\n";
 				$ai_prompt .= "   - Рекомендации по кэшированию.\n\n";
 				$ai_prompt .= "=====================================================\n";
-				$ai_prompt .= "## 📊 Данные медленных запросов OpenCart (Режим: " . ($filter_mode == 'critical' ? 'Только критические >100мс' : 'Все запросы') . ")\n";
+				$ai_prompt .= "## 📊 Данные медленных запросов OpenCart (Режим: " . ($filter_mode == 'critical' ? 'Только критические >=100мс' : 'Все запросы') . ")\n";
 				$ai_prompt .= "Дата генерации: " . date('Y-m-d H:i:s') . "\n";
 				$ai_prompt .= "=====================================================\n\n";
 
