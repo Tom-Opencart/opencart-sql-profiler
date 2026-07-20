@@ -12,6 +12,9 @@ class ControllerToolSqlProfiler extends Controller {
 			$this->response->redirect($this->url->link('common/dashboard', 'user_token=' . $this->session->data['user_token'], true));
 		}
 
+		$sort_direction = isset($this->request->get['sort']) ? $this->request->get['sort'] : 'desc';
+		$view_mode = isset($this->request->get['mode']) ? $this->request->get['mode'] : 'all';
+
 		$data['breadcrumbs'] = array();
 
 		$data['breadcrumbs'][] = array(
@@ -27,9 +30,8 @@ class ControllerToolSqlProfiler extends Controller {
 		$data['user_token'] = $this->session->data['user_token'];
 
 		$data['purge_action'] = $this->url->link('tool/sql_profiler/purge', 'user_token=' . $this->session->data['user_token'], true);
-		$data['export_full_action'] = $this->url->link('tool/sql_profiler/export', 'user_token=' . $this->session->data['user_token'] . '&mode=full', true);
-		$data['export_critical_action'] = $this->url->link('tool/sql_profiler/export', 'user_token=' . $this->session->data['user_token'] . '&mode=critical', true);
-		$data['export_ai_action'] = $this->url->link('tool/sql_profiler/export', 'user_token=' . $this->session->data['user_token'] . '&mode=ai', true);
+		$data['download_log_action'] = $this->url->link('tool/sql_profiler/export', 'user_token=' . $this->session->data['user_token'] . '&mode=log&filter=' . $view_mode, true);
+		$data['export_ai_action'] = $this->url->link('tool/sql_profiler/export', 'user_token=' . $this->session->data['user_token'] . '&mode=ai&filter=' . $view_mode, true);
 
 		if (isset($this->session->data['error'])) {
 			$data['error_warning'] = $this->session->data['error'];
@@ -44,9 +46,6 @@ class ControllerToolSqlProfiler extends Controller {
 		} else {
 			$data['success'] = '';
 		}
-
-		$sort_direction = isset($this->request->get['sort']) ? $this->request->get['sort'] : 'desc';
-		$view_mode = isset($this->request->get['mode']) ? $this->request->get['mode'] : 'all';
 
 		$data['sort_direction'] = $sort_direction;
 		$data['view_mode'] = $view_mode;
@@ -154,7 +153,8 @@ class ControllerToolSqlProfiler extends Controller {
 		}
 
 		$log_filepath = DIR_LOGS . 'db_profiler.log';
-		$export_mode = isset($this->request->get['mode']) ? $this->request->get['mode'] : 'full';
+		$export_mode = isset($this->request->get['mode']) ? $this->request->get['mode'] : 'log';
+		$filter_mode = isset($this->request->get['filter']) ? $this->request->get['filter'] : 'all';
 
 		if (file_exists($log_filepath) && filesize($log_filepath) > 0) {
 			if ($export_mode == 'ai') {
@@ -173,7 +173,7 @@ class ControllerToolSqlProfiler extends Controller {
 				$ai_prompt .= "   - Способы оптимизации метода модели OpenCart.\n";
 				$ai_prompt .= "   - Рекомендации по кэшированию.\n\n";
 				$ai_prompt .= "=====================================================\n";
-				$ai_prompt .= "## 📊 Данные медленных запросов OpenCart\n";
+				$ai_prompt .= "## 📊 Данные медленных запросов OpenCart (Режим: " . ($filter_mode == 'critical' ? 'Только критические >100мс' : 'Все запросы') . ")\n";
 				$ai_prompt .= "Дата генерации: " . date('Y-m-d H:i:s') . "\n";
 				$ai_prompt .= "=====================================================\n\n";
 
@@ -199,6 +199,10 @@ class ControllerToolSqlProfiler extends Controller {
 						$caller = trim($m[2]);
 						$sql_text = trim($m[3]);
 
+						if ($filter_mode == 'critical' && $duration_ms < 100) {
+							continue;
+						}
+
 						$ai_prompt .= "### 🔴 Запрос #{$query_num} [Длительность: {$duration_ms} мс]\n";
 						$ai_prompt .= "- **Страница:** `{$request_uri}`\n";
 						$ai_prompt .= "- **Источник в OpenCart:** `{$caller}`\n";
@@ -210,48 +214,51 @@ class ControllerToolSqlProfiler extends Controller {
 				}
 
 				if ($query_num === 1) {
-					$ai_prompt .= "Медленные запросы не обнаружены.\n";
+					$ai_prompt .= "Запросы для выбранного фильтра не обнаружены.\n";
 				}
 
 				$download_name = 'sql_profiler_ai_prompt_' . date('Y-m-d_H-i-s') . '.md';
 				$this->response->addheader('Content-Type: text/markdown; charset=utf-8');
 				$this->response->addheader('Content-Disposition: attachment; filename="' . $download_name . '"');
 				$this->response->setOutput($ai_prompt);
-			} elseif ($export_mode == 'critical') {
-				$raw_content = file_get_contents($log_filepath);
-				$sections = explode('==================================================', $raw_content);
-				
-				$export_buffer = "=====================================================\n";
-				$export_buffer .= "  CRITICAL DATABASE QUERIES PROFILE (> 100 ms)\n";
-				$export_buffer .= "  Generated: " . date('Y-m-d H:i:s') . "\n";
-				$export_buffer .= "=====================================================\n\n";
+			} else {
+				// Режим скачивания лога по выбранному фильтру
+				if ($filter_mode == 'critical') {
+					$raw_content = file_get_contents($log_filepath);
+					$sections = explode('==================================================', $raw_content);
+					
+					$export_buffer = "=====================================================\n";
+					$export_buffer .= "  CRITICAL DATABASE QUERIES PROFILE (> 100 ms)\n";
+					$export_buffer .= "  Generated: " . date('Y-m-d H:i:s') . "\n";
+					$export_buffer .= "=====================================================\n\n";
 
-				$found_count = 0;
-				foreach ($sections as $section) {
-					preg_match_all('/--- QUERY #\d+ ---\s*\nDuration:\s*([\d\.]+)\s*ms\s*\nCaller:\s*(.*?)\s*\nSQL:\s*(.*?)(?=\n--- QUERY|\n$)/su', $section, $matches, PREG_SET_ORDER);
-					foreach ($matches as $m) {
-						$ms = (float)$m[1];
-						if ($ms >= 100) {
-							$found_count++;
-							$export_buffer .= "#{$found_count} [{$ms} ms] Caller: {$m[2]}\n";
-							$export_buffer .= "SQL: " . trim($m[3]) . "\n\n";
+					$found_count = 0;
+					foreach ($sections as $section) {
+						preg_match_all('/--- QUERY #\d+ ---\s*\nDuration:\s*([\d\.]+)\s*ms\s*\nCaller:\s*(.*?)\s*\nSQL:\s*(.*?)(?=\n--- QUERY|\n$)/su', $section, $matches, PREG_SET_ORDER);
+						foreach ($matches as $m) {
+							$ms = (float)$m[1];
+							if ($ms >= 100) {
+								$found_count++;
+								$export_buffer .= "#{$found_count} [{$ms} ms] Caller: {$m[2]}\n";
+								$export_buffer .= "SQL: " . trim($m[3]) . "\n\n";
+							}
 						}
 					}
-				}
 
-				if ($found_count === 0) {
-					$export_buffer .= "No SQL statements exceeded the 100 ms threshold.\n";
-				}
+					if ($found_count === 0) {
+						$export_buffer .= "No SQL statements exceeded the 100 ms threshold.\n";
+					}
 
-				$download_name = 'critical_sql_queries_' . date('Y-m-d_H-i-s') . '.log';
-				$this->response->addheader('Content-Type: application/octet-stream');
-				$this->response->addheader('Content-Disposition: attachment; filename="' . $download_name . '"');
-				$this->response->setOutput($export_buffer);
-			} else {
-				$download_name = 'db_profiler_full_' . date('Y-m-d_H-i-s') . '.log';
-				$this->response->addheader('Content-Type: application/octet-stream');
-				$this->response->addheader('Content-Disposition: attachment; filename="' . $download_name . '"');
-				$this->response->setOutput(file_get_contents($log_filepath));
+					$download_name = 'critical_sql_queries_' . date('Y-m-d_H-i-s') . '.log';
+					$this->response->addheader('Content-Type: application/octet-stream');
+					$this->response->addheader('Content-Disposition: attachment; filename="' . $download_name . '"');
+					$this->response->setOutput($export_buffer);
+				} else {
+					$download_name = 'db_profiler_full_' . date('Y-m-d_H-i-s') . '.log';
+					$this->response->addheader('Content-Type: application/octet-stream');
+					$this->response->addheader('Content-Disposition: attachment; filename="' . $download_name . '"');
+					$this->response->setOutput(file_get_contents($log_filepath));
+				}
 			}
 		} else {
 			$this->session->data['error'] = $this->language->get('text_empty');
