@@ -2,7 +2,7 @@
 <modification>
     <name>OpenCart Database Query Profiler</name>
     <code>opencart_query_profiler</code>
-    <version>2.2.0</version>
+    <version>2.3.0</version>
     <author>Tom</author>
     <link>https://opencartforum.com.ru/</link>
 
@@ -16,7 +16,7 @@ $_['help_db_profiler_status']     = 'Включение логирования �
 $_['entry_db_profiler_threshold'] = 'Порог SQL (мс)';
 $_['help_db_profiler_threshold']  = 'Минимальное время выполнения запроса в миллисекундах для записи в лог (по умолчанию: 10 мс)';
 $_['entry_db_profiler_maxsize']   = 'Лимит размера лога (МБ)';
-$_['help_db_profiler_maxsize']    = 'Максимальный размер файла лога в Мегабайтах до автоматической ротации (по умолчанию: 5 МБ)';
+$_['help_db_profiler_maxsize']    = 'Максимальный размер файла лога в Мегабайтах до автоматической ротации (выберите из фиксированных вариантов 5, 10, 25, 50, 100 МБ)';
 ]]></add>
         </operation>
     </file>
@@ -141,7 +141,7 @@ $_['text_sql_profiler']           = 'Профилировщик SQL';
 			return;
 		}
 
-		// Динамическая ротация по настраиваемому лимиту (по умолчанию: 5 МБ)
+		// Динамическая ротация по строгому настраиваемому лимиту (по умолчанию: 5 МБ)
 		$configured_max_mb = defined('CONFIG_DB_PROFILER_MAXSIZE') ? (float)CONFIG_DB_PROFILER_MAXSIZE : 5.0;
 		$max_size_bytes = $configured_max_mb * 1048576;
 
@@ -213,7 +213,7 @@ $_['text_sql_profiler']           = 'Профилировщик SQL';
         </operation>
     </file>
 
-    <!-- 6. Форма в админке (setting.twig) -->
+    <!-- 6. Форма в админке (setting.twig) с выбором 5 - 10 - 25 - 50 - 100 МБ и динамической подсветкой опасности -->
     <file path="admin/view/template/setting/setting.twig" error="skip">
         <operation>
             <search><![CDATA[<input type="text" name="config_error_filename" value="{{ config_error_filename }}" placeholder="{{ entry_error_filename }}" id="input-error-filename" class="form-control" />]]></search>
@@ -246,7 +246,50 @@ $_['text_sql_profiler']           = 'Профилировщик SQL';
                 <div class="form-group">
                   <label class="col-sm-2 control-label" for="input-db-profiler-maxsize"><span data-toggle="tooltip" title="{{ help_db_profiler_maxsize }}">{{ entry_db_profiler_maxsize }}</span></label>
                   <div class="col-sm-10">
-                    <input type="text" name="config_db_profiler_maxsize" value="{{ config_db_profiler_maxsize }}" placeholder="5" id="input-db-profiler-maxsize" class="form-control" />
+                    <select name="config_db_profiler_maxsize" id="input-db-profiler-maxsize" class="form-control" onchange="updateMaxsizeStyle(this.value);" style="font-weight: bold; transition: all 0.3s ease;">
+                      <option value="5" {% if config_db_profiler_maxsize == '5' or not config_db_profiler_maxsize %}selected="selected"{% endif %}>5 МБ (По умолчанию — Оптимальный лимит)</option>
+                      <option value="10" {% if config_db_profiler_maxsize == '10' %}selected="selected"{% endif %}>10 МБ (Умеренный объём)</option>
+                      <option value="25" {% if config_db_profiler_maxsize == '25' %}selected="selected"{% endif %}>25 МБ (Расширенный лог — Предупреждение)</option>
+                      <option value="50" {% if config_db_profiler_maxsize == '50' %}selected="selected"{% endif %}>50 МБ (Большой объём — Внимание!)</option>
+                      <option value="100" {% if config_db_profiler_maxsize == '100' %}selected="selected"{% endif %}>100 МБ (Максимальный объём — Высокая нагрузка!)</option>
+                    </select>
+                    <script type="text/javascript"><!--
+                    function updateMaxsizeStyle(val) {
+                        var el = document.getElementById('input-db-profiler-maxsize');
+                        if (!el) return;
+                        var num = parseFloat(val);
+                        if (num >= 100) {
+                            el.style.borderColor = '#d9534f';
+                            el.style.boxShadow = '0 0 8px rgba(217, 83, 79, 0.7)';
+                            el.style.color = '#c9302c';
+                            el.style.backgroundColor = '#fdf7f7';
+                        } else if (num >= 50) {
+                            el.style.borderColor = '#f0ad4e';
+                            el.style.boxShadow = '0 0 8px rgba(240, 173, 78, 0.7)';
+                            el.style.color = '#d9534f';
+                            el.style.backgroundColor = '#fefbf7';
+                        } else if (num >= 25) {
+                            el.style.borderColor = '#ec971f';
+                            el.style.boxShadow = '0 0 6px rgba(236, 151, 31, 0.5)';
+                            el.style.color = '#ec971f';
+                            el.style.backgroundColor = '#ffffff';
+                        } else if (num >= 10) {
+                            el.style.borderColor = '#31b0d5';
+                            el.style.boxShadow = '0 0 5px rgba(49, 176, 213, 0.4)';
+                            el.style.color = '#2b669a';
+                            el.style.backgroundColor = '#ffffff';
+                        } else {
+                            el.style.borderColor = '#5cb85c';
+                            el.style.boxShadow = '0 0 5px rgba(92, 184, 92, 0.4)';
+                            el.style.color = '#3c763d';
+                            el.style.backgroundColor = '#ffffff';
+                        }
+                    }
+                    setTimeout(function() {
+                        var sel = document.getElementById('input-db-profiler-maxsize');
+                        if (sel) updateMaxsizeStyle(sel.value);
+                    }, 100);
+                    //--></script>
                   </div>
                 </div>
 ]]></add>
