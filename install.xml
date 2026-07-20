@@ -2,7 +2,7 @@
 <modification>
     <name>OpenCart Database Query Profiler</name>
     <code>opencart_query_profiler</code>
-    <version>1.0.0</version>
+    <version>2.0.0</version>
     <author>Tom</author>
     <link>https://opencartforum.com.ru/</link>
 
@@ -57,20 +57,36 @@ $_['text_sql_profiler']           = 'Профилировщик SQL';
 		$this->accumulated_db_duration += $execution_duration;
 		$this->executed_queries_count++;
 
-		$is_profiler_enabled = defined('CONFIG_DB_PROFILER_STATUS') ? CONFIG_DB_PROFILER_STATUS : 1;
+		// Политика безопасности: выключен по умолчанию (0), если настройки не сохранены
+		$is_profiler_enabled = defined('CONFIG_DB_PROFILER_STATUS') ? (int)CONFIG_DB_PROFILER_STATUS : 0;
 		$threshold_ms = defined('CONFIG_DB_PROFILER_THRESHOLD') ? (float)CONFIG_DB_PROFILER_THRESHOLD : 10.0;
 
 		if ($is_profiler_enabled && ($execution_duration * 1000) >= $threshold_ms) {
-			$trace_info = debug_backtrace(DEBUG_BACKTRACE_IGNORE_ARGS, 2);
+			// Умный стек вызовов: ищет реальный контроллер или модель OpenCart (пропуская системные обёртки)
+			$trace_info = debug_backtrace(DEBUG_BACKTRACE_IGNORE_ARGS, 10);
+			$origin_file = 'N/A';
+			$origin_caller = 'N/A';
 
-			$origin_file = isset($trace_info[0]['file']) ? $trace_info[0]['file'] : 'N/A';
-			$origin_caller = isset($trace_info[1]['class']) ? $trace_info[1]['class'] . '::' . $trace_info[1]['function'] : (isset($trace_info[1]['function']) ? $trace_info[1]['function'] : 'N/A');
+			foreach ($trace_info as $frame) {
+				if (isset($frame['file']) && strpos($frame['file'], 'system/library/db') === false && strpos($frame['file'], 'DB\\') === false) {
+					$origin_file = $frame['file'];
+					if (isset($frame['class']) && strpos($frame['class'], 'DB') === false) {
+						$origin_caller = $frame['class'] . '::' . $frame['function'];
+					} elseif (isset($frame['function'])) {
+						$origin_caller = $frame['function'];
+					}
+					break;
+				}
+			}
 
 			$base_directory = str_replace('system/', '', DIR_SYSTEM);
 			$relative_path = str_replace(array($base_directory, DIR_MODIFICATION), array('', 'MODIFICATION/'), $origin_file);
 
+			// Маскирование персональных и конфиденциальных данных в SQL
+			$sanitized_sql = preg_replace('/\'[^\']+\'/u', '\'[REDACTED]\'', $sql);
+
 			$this->profile_records[] = array(
-				'statement' => $sql,
+				'statement' => $sanitized_sql,
 				'duration'  => round($execution_duration * 1000, 2),
 				'origin'    => $relative_path . ' → ' . $origin_caller
 			);
@@ -94,33 +110,34 @@ $_['text_sql_profiler']           = 'Профилировщик SQL';
 			}
 		}
 
-		$total_page_duration = round((microtime(true) - $this->connection_timestamp) * 1000, 2);
+		// Точный расчёт генерации страницы от первого миллисекунда HTTP запроса
+		$request_start = isset($_SERVER['REQUEST_TIME_FLOAT']) ? $_SERVER['REQUEST_TIME_FLOAT'] : $this->connection_timestamp;
+		$total_page_duration = round((microtime(true) - $request_start) * 1000, 2);
 		$total_db_duration = round($this->accumulated_db_duration * 1000, 2);
 
-		$report_buffer = "\n[DB PROFILER REPORT]\n";
-		$report_buffer .= "Request URI: " . $current_uri . "\n";
-		$report_buffer .= "Page Generation: ~" . $total_page_duration . " ms\n";
-		$report_buffer .= "Database Time: " . $total_db_duration . " ms\n";
-		$report_buffer .= "Total Queries: " . $this->executed_queries_count . "\n";
-		$report_buffer .= "Logged Queries: " . count($this->profile_records) . "\n\n";
-
-		$counter = 1;
+		// Запись в надежном формате JSON Lines (1 строка = 1 JSON объект)
+		$log_buffer = '';
 		foreach ($this->profile_records as $record) {
-			$report_buffer .= "--- QUERY #" . $counter . " ---\n";
-			$report_buffer .= "Duration: " . $record['duration'] . " ms\n";
-			$report_buffer .= "Caller: " . $record['origin'] . "\n";
-			$report_buffer .= "SQL: " . $record['statement'] . "\n\n";
-			$counter++;
+			$log_buffer .= json_encode(array(
+				'timestamp'     => date('Y-m-d H:i:s'),
+				'uri'           => $current_uri,
+				'page_time'     => $total_page_duration,
+				'db_time'       => $total_db_duration,
+				'queries_count' => $this->executed_queries_count,
+				'duration'      => $record['duration'],
+				'caller'        => $record['origin'],
+				'sql'           => $record['statement']
+			), JSON_UNESCAPED_UNICODE) . "\n";
 		}
 
-		$report_buffer .= "==================================================\n";
-
+		// Атомарная ротация лога при превышении 5 МБ
 		$target_logfile = DIR_LOGS . 'db_profiler.log';
+		clearstatcache(true, $target_logfile);
 		if (file_exists($target_logfile) && filesize($target_logfile) > 5242880) {
-			file_put_contents($target_logfile, "--- LOG AUTOMATICALLY PURGED (EXCEEDED 5MB LIMIT) ---\n", FILE_LOCK_EX);
+			@rename($target_logfile, $target_logfile . '.old');
 		}
 
-		file_put_contents($target_logfile, $report_buffer, FILE_APPEND | FILE_LOCK_EX);
+		file_put_contents($target_logfile, $log_buffer, FILE_APPEND | FILE_LOCK_EX);
 	}
 
 ]]></add>
@@ -132,7 +149,7 @@ $_['text_sql_profiler']           = 'Профилировщик SQL';
         <operation>
             <search><![CDATA[if ($this->config->get('config_timezone')) {]]></search>
             <add position="before"><![CDATA[		if (!defined('CONFIG_DB_PROFILER_STATUS')) {
-			define('CONFIG_DB_PROFILER_STATUS', $this->config->get('config_db_profiler_status') !== null ? (int)$this->config->get('config_db_profiler_status') : 1);
+			define('CONFIG_DB_PROFILER_STATUS', $this->config->get('config_db_profiler_status') !== null ? (int)$this->config->get('config_db_profiler_status') : 0);
 			define('CONFIG_DB_PROFILER_THRESHOLD', $this->config->get('config_db_profiler_threshold') !== null ? (float)$this->config->get('config_db_profiler_threshold') : 10.0);
 		}
 ]]></add>
@@ -146,7 +163,7 @@ $_['text_sql_profiler']           = 'Профилировщик SQL';
             <add position="before"><![CDATA[		if (isset($this->request->post['config_db_profiler_status'])) {
 			$data['config_db_profiler_status'] = $this->request->post['config_db_profiler_status'];
 		} else {
-			$data['config_db_profiler_status'] = $this->config->get('config_db_profiler_status');
+			$data['config_db_profiler_status'] = $this->config->get('config_db_profiler_status') !== null ? $this->config->get('config_db_profiler_status') : '0';
 		}
 
 		if (isset($this->request->post['config_db_profiler_threshold'])) {
@@ -158,7 +175,7 @@ $_['text_sql_profiler']           = 'Профилировщик SQL';
         </operation>
     </file>
 
-    <!-- 6. Форма в админке (setting.twig) - Точное смещение offset="4" выносит новые блоки СНАРУЖИ контейнера form-group required -->
+    <!-- 6. Форма в админке (setting.twig) -->
     <file path="admin/view/template/setting/setting.twig" error="skip">
         <operation>
             <search><![CDATA[<input type="text" name="config_error_filename" value="{{ config_error_filename }}" placeholder="{{ entry_error_filename }}" id="input-error-filename" class="form-control" />]]></search>
@@ -197,7 +214,7 @@ $_['text_sql_profiler']           = 'Профилировщик SQL';
         <operation>
             <search><![CDATA[$this->url->link('tool/log', 'user_token=' . $this->session->data['user_token'], true),]]></search>
             <add position="after" offset="2"><![CDATA[
-			if ($this->user->hasPermission('access', 'tool/sql_profiler')) {
+			if ($this->user->hasPermission('access', 'tool/sql_profiler') || $this->user->hasPermission('access', 'tool/log')) {
 				$maintenance[] = array(
 					'name'	   => $this->language->get('text_sql_profiler'),
 					'href'     => $this->url->link('tool/sql_profiler', 'user_token=' . $this->session->data['user_token'], true),

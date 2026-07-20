@@ -12,8 +12,12 @@ class ControllerToolSqlProfiler extends Controller {
 			$this->response->redirect($this->url->link('common/dashboard', 'user_token=' . $this->session->data['user_token'], true));
 		}
 
-		$sort_direction = isset($this->request->get['sort']) ? $this->request->get['sort'] : 'desc';
-		$view_mode = isset($this->request->get['mode']) ? $this->request->get['mode'] : 'all';
+		// Безопасный whitelist параметров URL
+		$sort_input = isset($this->request->get['sort']) ? $this->request->get['sort'] : 'desc';
+		$mode_input = isset($this->request->get['mode']) ? $this->request->get['mode'] : 'all';
+
+		$sort_direction = in_array($sort_input, array('asc', 'desc'), true) ? $sort_input : 'desc';
+		$view_mode = in_array($mode_input, array('all', 'critical'), true) ? $mode_input : 'all';
 
 		$data['breadcrumbs'] = array();
 
@@ -59,79 +63,66 @@ class ControllerToolSqlProfiler extends Controller {
 		$profile_entries = array();
 
 		if (file_exists($log_filepath)) {
+			clearstatcache(true, $log_filepath);
 			$file_size = filesize($log_filepath);
 
 			if ($file_size >= 5242880) { // 5MB Limit Warning
 				$data['error_warning'] = sprintf($this->language->get('error_oversize'), basename($log_filepath), round($file_size / 1024 / 1024, 2) . ' МБ');
 			}
 
-			$log_raw = file_get_contents($log_filepath);
+			// Надежный построчный JSONL парсер (Memory-safe streaming)
+			$handle = @fopen($log_filepath, 'r');
+			if ($handle) {
+				while (($line = fgets($handle)) !== false) {
+					$line = trim($line);
+					if (empty($line) || $line[0] !== '{') continue;
 
-			if (!empty($log_raw)) {
-				$report_sections = explode('==================================================', $log_raw);
+					$record = json_decode($line, true);
+					if (!$record || !isset($record['duration'])) continue;
 
-				foreach ($report_sections as $section) {
-					$section = trim($section);
-					if (empty($section)) continue;
+					$duration_ms = (float)$record['duration'];
 
-					preg_match('/Request URI:\s*(.*?)\n/i', $section, $uri_match);
-					preg_match('/Page Generation:\s*~(.*?)\n/i', $section, $page_match);
-					preg_match('/Database Time:\s*(.*?)\n/i', $section, $db_match);
-					preg_match('/Total Queries:\s*(.*?)\n/i', $section, $count_match);
-
-					$request_uri = isset($uri_match[1]) ? trim($uri_match[1]) : 'N/A';
-					$page_time = isset($page_match[1]) ? trim($page_match[1]) : 'N/A';
-					$db_time = isset($db_match[1]) ? trim($db_match[1]) : 'N/A';
-					$total_queries = isset($count_match[1]) ? trim($count_match[1]) : '0';
-
-					preg_match_all('/--- QUERY #\d+ ---\s*\nDuration:\s*([\d\.]+)\s*ms\s*\nCaller:\s*(.*?)\s*\nSQL:\s*(.*?)(?=\n--- QUERY|\n$)/su', $section, $query_matches, PREG_SET_ORDER);
-
-					foreach ($query_matches as $q_match) {
-						$duration_ms = (float)$q_match[1];
-						$caller_location = trim($q_match[2]);
-						$sql_statement = trim($q_match[3]);
-
-						if ($view_mode == 'critical' && $duration_ms < 100) {
-							continue;
-						}
-
-						if ($duration_ms >= 100) {
-							$severity_class = 'danger';
-							$severity_title = $this->language->get('text_level_danger');
-						} elseif ($duration_ms >= 50) {
-							$severity_class = 'warning';
-							$severity_title = $this->language->get('text_level_warning');
-						} elseif ($duration_ms >= 20) {
-							$severity_class = 'info';
-							$severity_title = $this->language->get('text_level_info');
-						} else {
-							$severity_class = 'success';
-							$severity_title = $this->language->get('text_level_success');
-						}
-
-						$profile_entries[] = array(
-							'request_uri'     => $request_uri,
-							'page_time'       => $page_time,
-							'db_time'         => $db_time,
-							'total_queries'   => $total_queries,
-							'caller_location' => $caller_location,
-							'duration'        => $duration_ms,
-							'sql_statement'   => $sql_statement,
-							'severity_class'  => $severity_class,
-							'severity_title'  => $severity_title
-						);
+					if ($view_mode == 'critical' && $duration_ms < 100) {
+						continue;
 					}
-				}
 
-				if ($sort_direction == 'desc') {
-					usort($profile_entries, function($a, $b) {
-						return $b['duration'] <=> $a['duration'];
-					});
-				} elseif ($sort_direction == 'asc') {
-					usort($profile_entries, function($a, $b) {
-						return $a['duration'] <=> $b['duration'];
-					});
+					if ($duration_ms >= 100) {
+						$severity_class = 'danger';
+						$severity_title = $this->language->get('text_level_danger');
+					} elseif ($duration_ms >= 50) {
+						$severity_class = 'warning';
+						$severity_title = $this->language->get('text_level_warning');
+					} elseif ($duration_ms >= 20) {
+						$severity_class = 'info';
+						$severity_title = $this->language->get('text_level_info');
+					} else {
+						$severity_class = 'success';
+						$severity_title = $this->language->get('text_level_success');
+					}
+
+					$profile_entries[] = array(
+						'request_uri'     => isset($record['uri']) ? $record['uri'] : 'N/A',
+						'page_time'       => isset($record['page_time']) ? $record['page_time'] . ' мс' : 'N/A',
+						'db_time'         => isset($record['db_time']) ? $record['db_time'] . ' мс' : 'N/A',
+						'total_queries'   => isset($record['queries_count']) ? $record['queries_count'] : '0',
+						'caller_location' => isset($record['caller']) ? $record['caller'] : 'N/A',
+						'duration'        => $duration_ms,
+						'sql_statement'   => isset($record['sql']) ? $record['sql'] : '',
+						'severity_class'  => $severity_class,
+						'severity_title'  => $severity_title
+					);
 				}
+				fclose($handle);
+			}
+
+			if ($sort_direction == 'desc') {
+				usort($profile_entries, function($a, $b) {
+					return $b['duration'] <=> $a['duration'];
+				});
+			} elseif ($sort_direction == 'asc') {
+				usort($profile_entries, function($a, $b) {
+					return $a['duration'] <=> $b['duration'];
+				});
 			}
 		}
 
@@ -158,13 +149,10 @@ class ControllerToolSqlProfiler extends Controller {
 
 		if (file_exists($log_filepath) && filesize($log_filepath) > 0) {
 			if ($export_mode == 'ai') {
-				// Генерация системного промпта для ИИ (Markdown)
-				$raw_content = file_get_contents($log_filepath);
-				$sections = explode('==================================================', $raw_content);
-
+				// Генерация системного промпта для ИИ из JSONL данных
 				$ai_prompt = "# 🤖 Запрос на анализ производительности SQL в OpenCart\n\n";
 				$ai_prompt .= "Ты — эксперт по оптимизации баз данных MySQL и архитектуре OpenCart 3.x / ocStore.\n";
-				$ai_prompt .= "Ниже предоставлен структурированный лог медленных SQL-запросов, зафиксированных профилировщиком OpenCart Database Query Profiler.\n\n";
+				$ai_prompt .= "Ниже предоставлен структурированный лог медленных SQL-запросов (с маскированными персональными данными).\n\n";
 				$ai_prompt .= "### 📋 Твоя задача:\n";
 				$ai_prompt .= "1. Проанализируй каждый представленный медленный запрос.\n";
 				$ai_prompt .= "2. Определи **причину задержки** (отсутствие индексов, тяжелые подзапросы, неэффективные JOIN, отсутствие LIMIT).\n";
@@ -178,39 +166,34 @@ class ControllerToolSqlProfiler extends Controller {
 				$ai_prompt .= "=====================================================\n\n";
 
 				$query_num = 1;
-				foreach ($sections as $section) {
-					$section = trim($section);
-					if (empty($section)) continue;
+				$handle = @fopen($log_filepath, 'r');
+				if ($handle) {
+					while (($line = fgets($handle)) !== false) {
+						$line = trim($line);
+						if (empty($line) || $line[0] !== '{') continue;
 
-					preg_match('/Request URI:\s*(.*?)\n/i', $section, $uri_match);
-					preg_match('/Page Generation:\s*~(.*?)\n/i', $section, $page_match);
-					preg_match('/Database Time:\s*(.*?)\n/i', $section, $db_match);
-					preg_match('/Total Queries:\s*(.*?)\n/i', $section, $count_match);
+						$record = json_decode($line, true);
+						if (!$record || !isset($record['duration'])) continue;
 
-					$request_uri = isset($uri_match[1]) ? trim($uri_match[1]) : 'N/A';
-					$page_time = isset($page_match[1]) ? trim($page_match[1]) : 'N/A';
-					$db_time = isset($db_match[1]) ? trim($db_match[1]) : 'N/A';
-					$total_queries = isset($count_match[1]) ? trim($count_match[1]) : '0';
+						$duration_ms = (float)$record['duration'];
+						if ($filter_mode == 'critical' && $duration_ms < 100) continue;
 
-					preg_match_all('/--- QUERY #\d+ ---\s*\nDuration:\s*([\d\.]+)\s*ms\s*\nCaller:\s*(.*?)\s*\nSQL:\s*(.*?)(?=\n--- QUERY|\n$)/su', $section, $matches, PREG_SET_ORDER);
-
-					foreach ($matches as $m) {
-						$duration_ms = (float)$m[1];
-						$caller = trim($m[2]);
-						$sql_text = trim($m[3]);
-
-						if ($filter_mode == 'critical' && $duration_ms < 100) {
-							continue;
-						}
+						$request_uri = isset($record['uri']) ? $record['uri'] : 'N/A';
+						$caller = isset($record['caller']) ? $record['caller'] : 'N/A';
+						$page_time = isset($record['page_time']) ? $record['page_time'] . ' мс' : 'N/A';
+						$db_time = isset($record['db_time']) ? $record['db_time'] . ' мс' : 'N/A';
+						$total_queries = isset($record['queries_count']) ? $record['queries_count'] : '0';
+						$sql_text = isset($record['sql']) ? $record['sql'] : '';
 
 						$ai_prompt .= "### 🔴 Запрос #{$query_num} [Длительность: {$duration_ms} мс]\n";
 						$ai_prompt .= "- **Страница:** `{$request_uri}`\n";
 						$ai_prompt .= "- **Источник в OpenCart:** `{$caller}`\n";
-						$ai_prompt .= "- **Контекст страницы:** Время генерации ~{$page_time} | Время БД: {$db_time} | Запросов на странице: {$total_queries}\n\n";
+						$ai_prompt .= "- **Контекст страницы:** Время страницы ~{$page_time} | Время БД: {$db_time} | Запросов: {$total_queries}\n\n";
 						$ai_prompt .= "```sql\n{$sql_text}\n```\n\n";
 						$ai_prompt .= "---\n\n";
 						$query_num++;
 					}
+					fclose($handle);
 				}
 
 				if ($query_num === 1) {
@@ -222,43 +205,10 @@ class ControllerToolSqlProfiler extends Controller {
 				$this->response->addheader('Content-Disposition: attachment; filename="' . $download_name . '"');
 				$this->response->setOutput($ai_prompt);
 			} else {
-				// Режим скачивания лога по выбранному фильтру
-				if ($filter_mode == 'critical') {
-					$raw_content = file_get_contents($log_filepath);
-					$sections = explode('==================================================', $raw_content);
-					
-					$export_buffer = "=====================================================\n";
-					$export_buffer .= "  CRITICAL DATABASE QUERIES PROFILE (> 100 ms)\n";
-					$export_buffer .= "  Generated: " . date('Y-m-d H:i:s') . "\n";
-					$export_buffer .= "=====================================================\n\n";
-
-					$found_count = 0;
-					foreach ($sections as $section) {
-						preg_match_all('/--- QUERY #\d+ ---\s*\nDuration:\s*([\d\.]+)\s*ms\s*\nCaller:\s*(.*?)\s*\nSQL:\s*(.*?)(?=\n--- QUERY|\n$)/su', $section, $matches, PREG_SET_ORDER);
-						foreach ($matches as $m) {
-							$ms = (float)$m[1];
-							if ($ms >= 100) {
-								$found_count++;
-								$export_buffer .= "#{$found_count} [{$ms} ms] Caller: {$m[2]}\n";
-								$export_buffer .= "SQL: " . trim($m[3]) . "\n\n";
-							}
-						}
-					}
-
-					if ($found_count === 0) {
-						$export_buffer .= "No SQL statements exceeded the 100 ms threshold.\n";
-					}
-
-					$download_name = 'critical_sql_queries_' . date('Y-m-d_H-i-s') . '.log';
-					$this->response->addheader('Content-Type: application/octet-stream');
-					$this->response->addheader('Content-Disposition: attachment; filename="' . $download_name . '"');
-					$this->response->setOutput($export_buffer);
-				} else {
-					$download_name = 'db_profiler_full_' . date('Y-m-d_H-i-s') . '.log';
-					$this->response->addheader('Content-Type: application/octet-stream');
-					$this->response->addheader('Content-Disposition: attachment; filename="' . $download_name . '"');
-					$this->response->setOutput(file_get_contents($log_filepath));
-				}
+				$download_name = ($filter_mode == 'critical' ? 'critical_sql_queries_' : 'db_profiler_full_') . date('Y-m-d_H-i-s') . '.log';
+				$this->response->addheader('Content-Type: application/octet-stream');
+				$this->response->addheader('Content-Disposition: attachment; filename="' . $download_name . '"');
+				$this->response->setOutput(file_get_contents($log_filepath));
 			}
 		} else {
 			$this->session->data['error'] = $this->language->get('text_empty');
@@ -275,7 +225,7 @@ class ControllerToolSqlProfiler extends Controller {
 			$log_filepath = DIR_LOGS . 'db_profiler.log';
 
 			if (file_exists($log_filepath)) {
-				$fp = fopen($log_filepath, 'w+');
+				$fp = @fopen($log_filepath, 'w+');
 				if ($fp) {
 					fclose($fp);
 				}

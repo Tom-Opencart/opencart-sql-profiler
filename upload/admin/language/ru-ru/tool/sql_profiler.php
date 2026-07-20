@@ -25,15 +25,15 @@ $_['text_legend_warning']   = '50–100 мс — Тяжёлый';
 $_['text_legend_info']      = '20–50 мс — Умеренный';
 $_['text_legend_success']   = '< 20 мс — Лёгкий';
 
-$_['text_page_gen']         = 'Генерация';
-$_['text_db_time']          = 'База';
+$_['text_page_gen']         = 'Время страницы';
+$_['text_db_time']          = 'Время БД';
 
 // Column
 $_['column_number']         = '№';
 $_['column_duration']       = 'Длительность SQL';
 $_['column_route']          = 'Маршрут / Страница';
 $_['column_origin']         = 'Вызывающий метод';
-$_['column_statement']      = 'Текст SQL-запроса';
+$_['column_statement']      = 'Текст SQL-запроса (Маскированный)';
 
 // Entry
 $_['entry_order']           = 'Сортировка:';
