@@ -1,0 +1,221 @@
+<?php
+class ControllerToolSqlProfiler extends Controller {
+	private $error = array();
+
+	public function index() {
+		$this->load->language('tool/sql_profiler');
+
+		$this->document->setTitle($this->language->get('heading_title'));
+
+		// Проверка прав доступа: свой ключ 'tool/sql_profiler' с фоллбэком на системный 'tool/log'
+		if (!$this->user->hasPermission('access', 'tool/sql_profiler') && !$this->user->hasPermission('access', 'tool/log')) {
+			$this->session->data['error'] = $this->language->get('error_permission');
+			$this->response->redirect($this->url->link('common/dashboard', 'user_token=' . $this->session->data['user_token'], true));
+		}
+
+		$data['breadcrumbs'] = array();
+
+		$data['breadcrumbs'][] = array(
+			'text' => $this->language->get('text_home'),
+			'href' => $this->url->link('common/dashboard', 'user_token=' . $this->session->data['user_token'], true)
+		);
+
+		$data['breadcrumbs'][] = array(
+			'text' => $this->language->get('heading_title'),
+			'href' => $this->url->link('tool/sql_profiler', 'user_token=' . $this->session->data['user_token'], true)
+		);
+
+		$data['user_token'] = $this->session->data['user_token'];
+
+		$data['purge_action'] = $this->url->link('tool/sql_profiler/purge', 'user_token=' . $this->session->data['user_token'], true);
+		$data['export_full_action'] = $this->url->link('tool/sql_profiler/export', 'user_token=' . $this->session->data['user_token'] . '&mode=full', true);
+		$data['export_critical_action'] = $this->url->link('tool/sql_profiler/export', 'user_token=' . $this->session->data['user_token'] . '&mode=critical', true);
+
+		if (isset($this->session->data['error'])) {
+			$data['error_warning'] = $this->session->data['error'];
+			unset($this->session->data['error']);
+		} else {
+			$data['error_warning'] = '';
+		}
+
+		if (isset($this->session->data['success'])) {
+			$data['success'] = $this->session->data['success'];
+			unset($this->session->data['success']);
+		} else {
+			$data['success'] = '';
+		}
+
+		$sort_direction = isset($this->request->get['sort']) ? $this->request->get['sort'] : 'desc';
+		$view_mode = isset($this->request->get['mode']) ? $this->request->get['mode'] : 'all';
+
+		$data['sort_direction'] = $sort_direction;
+		$data['view_mode'] = $view_mode;
+
+		$data['url_sort_desc'] = $this->url->link('tool/sql_profiler', 'user_token=' . $this->session->data['user_token'] . '&sort=desc&mode=' . $view_mode, true);
+		$data['url_sort_asc'] = $this->url->link('tool/sql_profiler', 'user_token=' . $this->session->data['user_token'] . '&sort=asc&mode=' . $view_mode, true);
+		$data['url_mode_all'] = $this->url->link('tool/sql_profiler', 'user_token=' . $this->session->data['user_token'] . '&sort=' . $sort_direction . '&mode=all', true);
+		$data['url_mode_critical'] = $this->url->link('tool/sql_profiler', 'user_token=' . $this->session->data['user_token'] . '&sort=' . $sort_direction . '&mode=critical', true);
+
+		$log_filepath = DIR_LOGS . 'db_profiler.log';
+		$profile_entries = array();
+
+		if (file_exists($log_filepath)) {
+			$file_size = filesize($log_filepath);
+
+			if ($file_size >= 5242880) { // 5MB Limit Warning
+				$data['error_warning'] = sprintf($this->language->get('error_oversize'), basename($log_filepath), round($file_size / 1024 / 1024, 2) . ' МБ');
+			}
+
+			$log_raw = file_get_contents($log_filepath);
+
+			if (!empty($log_raw)) {
+				$report_sections = explode('==================================================', $log_raw);
+
+				foreach ($report_sections as $section) {
+					$section = trim($section);
+					if (empty($section)) continue;
+
+					preg_match('/Request URI:\s*(.*?)\n/i', $section, $uri_match);
+					preg_match('/Page Generation:\s*~(.*?)\n/i', $section, $page_match);
+					preg_match('/Database Time:\s*(.*?)\n/i', $section, $db_match);
+					preg_match('/Total Queries:\s*(.*?)\n/i', $section, $count_match);
+
+					$request_uri = isset($uri_match[1]) ? trim($uri_match[1]) : 'N/A';
+					$page_time = isset($page_match[1]) ? trim($page_match[1]) : 'N/A';
+					$db_time = isset($db_match[1]) ? trim($db_match[1]) : 'N/A';
+					$total_queries = isset($count_match[1]) ? trim($count_match[1]) : '0';
+
+					preg_match_all('/--- QUERY #\d+ ---\s*\nDuration:\s*([\d\.]+)\s*ms\s*\nCaller:\s*(.*?)\s*\nSQL:\s*(.*?)(?=\n--- QUERY|\n$)/su', $section, $query_matches, PREG_SET_ORDER);
+
+					foreach ($query_matches as $q_match) {
+						$duration_ms = (float)$q_match[1];
+						$caller_location = trim($q_match[2]);
+						$sql_statement = trim($q_match[3]);
+
+						if ($view_mode == 'critical' && $duration_ms < 100) {
+							continue;
+						}
+
+						if ($duration_ms >= 100) {
+							$severity_class = 'danger';
+							$severity_title = $this->language->get('text_level_danger');
+						} elseif ($duration_ms >= 50) {
+							$severity_class = 'warning';
+							$severity_title = $this->language->get('text_level_warning');
+						} elseif ($duration_ms >= 20) {
+							$severity_class = 'info';
+							$severity_title = $this->language->get('text_level_info');
+						} else {
+							$severity_class = 'success';
+							$severity_title = $this->language->get('text_level_success');
+						}
+
+						$profile_entries[] = array(
+							'request_uri'     => $request_uri,
+							'page_time'       => $page_time,
+							'db_time'         => $db_time,
+							'total_queries'   => $total_queries,
+							'caller_location' => $caller_location,
+							'duration'        => $duration_ms,
+							'sql_statement'   => $sql_statement,
+							'severity_class'  => $severity_class,
+							'severity_title'  => $severity_title
+						);
+					}
+				}
+
+				if ($sort_direction == 'desc') {
+					usort($profile_entries, function($a, $b) {
+						return $b['duration'] <=> $a['duration'];
+					});
+				} elseif ($sort_direction == 'asc') {
+					usort($profile_entries, function($a, $b) {
+						return $a['duration'] <=> $b['duration'];
+					});
+				}
+			}
+		}
+
+		$data['entries'] = $profile_entries;
+
+		$data['header'] = $this->load->controller('common/header');
+		$data['column_left'] = $this->load->controller('common/column_left');
+		$data['footer'] = $this->load->controller('common/footer');
+
+		$this->response->setOutput($this->load->view('tool/sql_profiler', $data));
+	}
+
+	public function export() {
+		$this->load->language('tool/sql_profiler');
+
+		if (!$this->user->hasPermission('modify', 'tool/sql_profiler') && !$this->user->hasPermission('modify', 'tool/log')) {
+			$this->session->data['error'] = $this->language->get('error_permission');
+			$this->response->redirect($this->url->link('tool/sql_profiler', 'user_token=' . $this->session->data['user_token'], true));
+		}
+
+		$log_filepath = DIR_LOGS . 'db_profiler.log';
+		$export_mode = isset($this->request->get['mode']) ? $this->request->get['mode'] : 'full';
+
+		if (file_exists($log_filepath) && filesize($log_filepath) > 0) {
+			if ($export_mode == 'critical') {
+				$raw_content = file_get_contents($log_filepath);
+				$sections = explode('==================================================', $raw_content);
+				
+				$export_buffer = "=====================================================\n";
+				$export_buffer .= "  CRITICAL DATABASE QUERIES PROFILE (> 100 ms)\n";
+				$export_buffer .= "  Generated: " . date('Y-m-d H:i:s') . "\n";
+				$export_buffer .= "=====================================================\n\n";
+
+				$found_count = 0;
+				foreach ($sections as $section) {
+					preg_match_all('/--- QUERY #\d+ ---\s*\nDuration:\s*([\d\.]+)\s*ms\s*\nCaller:\s*(.*?)\s*\nSQL:\s*(.*?)(?=\n--- QUERY|\n$)/su', $section, $matches, PREG_SET_ORDER);
+					foreach ($matches as $m) {
+						$ms = (float)$m[1];
+						if ($ms >= 100) {
+							$found_count++;
+							$export_buffer .= "#{$found_count} [{$ms} ms] Caller: {$m[2]}\n";
+							$export_buffer .= "SQL: " . trim($m[3]) . "\n\n";
+						}
+					}
+				}
+
+				if ($found_count === 0) {
+					$export_buffer .= "No SQL statements exceeded the 100 ms threshold.\n";
+				}
+
+				$download_name = 'critical_sql_queries_' . date('Y-m-d_H-i-s') . '.log';
+				$this->response->addheader('Content-Type: application/octet-stream');
+				$this->response->addheader('Content-Disposition: attachment; filename="' . $download_name . '"');
+				$this->response->setOutput($export_buffer);
+			} else {
+				$download_name = 'db_profiler_full_' . date('Y-m-d_H-i-s') . '.log';
+				$this->response->addheader('Content-Type: application/octet-stream');
+				$this->response->addheader('Content-Disposition: attachment; filename="' . $download_name . '"');
+				$this->response->setOutput(file_get_contents($log_filepath));
+			}
+		} else {
+			$this->session->data['error'] = $this->language->get('text_empty');
+			$this->response->redirect($this->url->link('tool/sql_profiler', 'user_token=' . $this->session->data['user_token'], true));
+		}
+	}
+
+	public function purge() {
+		$this->load->language('tool/sql_profiler');
+
+		if (!$this->user->hasPermission('modify', 'tool/sql_profiler') && !$this->user->hasPermission('modify', 'tool/log')) {
+			$this->session->data['error'] = $this->language->get('error_permission');
+		} else {
+			$log_filepath = DIR_LOGS . 'db_profiler.log';
+
+			if (file_exists($log_filepath)) {
+				$fp = fopen($log_filepath, 'w+');
+				if ($fp) {
+					fclose($fp);
+				}
+				$this->session->data['success'] = $this->language->get('text_success');
+			}
+		}
+
+		$this->response->redirect($this->url->link('tool/sql_profiler', 'user_token=' . $this->session->data['user_token'], true));
+	}
+}

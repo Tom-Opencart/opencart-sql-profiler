@@ -1,0 +1,120 @@
+{{ header }}{{ column_left }}
+<div id="content">
+  <div class="page-header">
+    <div class="container-fluid">
+      <div class="pull-right">
+        <a href="{{ export_full_action }}" data-toggle="tooltip" title="{{ text_export_full }}" class="btn btn-info"><i class="fa fa-download"></i> {{ text_export_full }}</a>
+        <a href="{{ export_critical_action }}" data-toggle="tooltip" title="{{ text_export_critical }}" class="btn btn-warning"><i class="fa fa-download"></i> {{ text_export_critical }}</a>
+        <a href="{{ purge_action }}" data-toggle="tooltip" title="{{ button_purge }}" class="btn btn-danger" onclick="return confirm('{{ text_confirm }}');"><i class="fa fa-trash"></i> {{ button_purge }}</a>
+      </div>
+      <h1>{{ heading_title }}</h1>
+      <ul class="breadcrumb">
+        {% for breadcrumb in breadcrumbs %}
+        <li><a href="{{ breadcrumb.href }}">{{ breadcrumb.text }}</a></li>
+        {% endfor %}
+      </ul>
+    </div>
+  </div>
+  <div class="container-fluid">
+    {% if error_warning %}
+    <div class="alert alert-danger alert-dismissible"><i class="fa fa-exclamation-circle"></i> {{ error_warning }}
+      <button type="button" class="close" data-dismiss="alert">&times;</button>
+    </div>
+    {% endif %}
+    {% if success %}
+    <div class="alert alert-success alert-dismissible"><i class="fa fa-check-circle"></i> {{ success }}
+      <button type="button" class="close" data-dismiss="alert">&times;</button>
+    </div>
+    {% endif %}
+    <div class="panel panel-default">
+      <div class="panel-heading">
+        <h3 class="panel-title"><i class="fa fa-dashboard"></i> {{ text_list }}</h3>
+      </div>
+      <div class="panel-body">
+        
+        <!-- Фильтры и сортировки -->
+        <div class="well">
+          <div class="row">
+            <div class="col-sm-6">
+              <div class="form-group margin-bottom-none">
+                <label class="control-label" for="input-sort">{{ entry_order }}</label>
+                <select name="sort" id="input-sort" class="form-control" onchange="location = this.value;">
+                  <option value="{{ url_sort_desc }}" {% if sort_direction == 'desc' %}selected="selected"{% endif %}>{{ text_sort_desc }}</option>
+                  <option value="{{ url_sort_asc }}" {% if sort_direction == 'asc' %}selected="selected"{% endif %}>{{ text_sort_asc }}</option>
+                </select>
+              </div>
+            </div>
+            <div class="col-sm-6">
+              <div class="form-group margin-bottom-none">
+                <label class="control-label">{{ text_view_mode }}</label>
+                <div class="btn-group btn-group-justified">
+                  <a href="{{ url_mode_all }}" class="btn btn-default {% if view_mode == 'all' %}active btn-primary{% endif %}">{{ text_filter_all }}</a>
+                  <a href="{{ url_mode_critical }}" class="btn btn-default {% if view_mode == 'critical' %}active btn-danger{% endif %}">{{ text_filter_critical }}</a>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Легенда подсветок -->
+        <div style="margin-bottom: 15px;">
+          <span class="label" style="background-color: #fce8e6; color: #c5221f; border: 1px solid #f5c6cb; padding: 6px 10px; font-size: 12px; margin-right: 5px;">
+            <i class="fa fa-square"></i> {{ text_legend_danger }}
+          </span>
+          <span class="label" style="background-color: #fef7e0; color: #b06000; border: 1px solid #ffeeba; padding: 6px 10px; font-size: 12px; margin-right: 5px;">
+            <i class="fa fa-square"></i> {{ text_legend_warning }}
+          </span>
+          <span class="label" style="background-color: #e8f4fd; color: #1a73e8; border: 1px solid #b8daff; padding: 6px 10px; font-size: 12px; margin-right: 5px;">
+            <i class="fa fa-square"></i> {{ text_legend_info }}
+          </span>
+          <span class="label" style="background-color: #e6f4ea; color: #137333; border: 1px solid #c3e6cb; padding: 6px 10px; font-size: 12px;">
+            <i class="fa fa-square"></i> {{ text_legend_success }}
+          </span>
+        </div>
+
+        {% if entries %}
+        <div class="table-responsive">
+          <table class="table table-bordered">
+            <thead>
+              <tr>
+                <th style="width: 50px;">{{ column_number }}</th>
+                <th style="width: 140px;">{{ column_duration }}</th>
+                <th>{{ column_route }}</th>
+                <th>{{ column_origin }}</th>
+                <th>{{ column_statement }}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% set idx = 1 %}
+              {% for row in entries %}
+              <tr style="{% if row.severity_class == 'danger' %}background-color: #fce8e6;{% elseif row.severity_class == 'warning' %}background-color: #fef7e0;{% elseif row.severity_class == 'info' %}background-color: #e8f4fd;{% else %}background-color: #e6f4ea;{% endif %}">
+                <td>{{ idx }}</td>
+                <td>
+                  <span class="label label-{{ row.severity_class }}" style="font-size: 13px;">
+                    {{ row.duration }} мс
+                  </span>
+                  <div class="small text-muted" style="margin-top: 4px;">{{ row.severity_title }}</div>
+                </td>
+                <td>
+                  <small><strong>{{ row.request_uri }}</strong></small>
+                  <div class="text-muted small">{{ text_page_gen }}: ~{{ row.page_time }} | {{ text_db_time }}: {{ row.db_time }}</div>
+                </td>
+                <td><code>{{ row.caller_location }}</code></td>
+                <td>
+                  <pre style="max-height: 120px; overflow-y: auto; background: rgba(255,255,255,0.7); margin: 0; font-size: 11px;">{{ row.sql_statement }}</pre>
+                </td>
+              </tr>
+              {% set idx = idx + 1 %}
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+        {% else %}
+        <div class="alert alert-info"><i class="fa fa-info-circle"></i> {{ text_empty }}</div>
+        {% endif %}
+
+      </div>
+    </div>
+  </div>
+</div>
+{{ footer }}

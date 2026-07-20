@@ -1,0 +1,210 @@
+<?xml version="1.0" encoding="utf-8"?>
+<modification>
+    <name>OpenCart Database Query Profiler</name>
+    <code>opencart_query_profiler</code>
+    <version>1.0.0</version>
+    <author>Tom</author>
+    <link>https://opencartforum.com.ru/</link>
+
+    <!-- 1. Языковые переменные для раздела Настроек -->
+    <file path="admin/language/ru-ru/setting/setting.php" error="skip">
+        <operation>
+            <search><![CDATA[$_['heading_title']]]></search>
+            <add position="after"><![CDATA[
+$_['entry_db_profiler_status']    = 'Профилировщик SQL';
+$_['help_db_profiler_status']     = 'Включение логирования медленных SQL-запросов витрины';
+$_['entry_db_profiler_threshold'] = 'Порог SQL (мс)';
+$_['help_db_profiler_threshold']  = 'Минимальное время выполнения запроса в миллисекундах для записи в лог (по умолчанию: 10 мс)';
+]]></add>
+        </operation>
+    </file>
+
+    <!-- 2. Языковые переменные для главного меню -->
+    <file path="admin/language/ru-ru/common/column_left.php" error="skip">
+        <operation>
+            <search><![CDATA[$_['text_log']]]></search>
+            <add position="after"><![CDATA[
+$_['text_sql_profiler']           = 'Профилировщик SQL';
+]]></add>
+        </operation>
+    </file>
+
+    <!-- 3. Модификация ядра DB (system/library/db.php) -->
+    <file path="system/library/db.php" error="skip">
+        <operation>
+            <search><![CDATA[private $adaptor;]]></search>
+            <add position="after"><![CDATA[	private $profile_records = array();
+	private $connection_timestamp = 0;
+	private $accumulated_db_duration = 0;
+	private $executed_queries_count = 0;
+]]></add>
+        </operation>
+
+        <operation>
+            <search><![CDATA[$class = 'DB\\' . $adaptor;]]></search>
+            <add position="before"><![CDATA[		$this->connection_timestamp = microtime(true);
+]]></add>
+        </operation>
+
+        <operation>
+            <search><![CDATA[return $this->adaptor->query($sql);]]></search>
+            <add position="replace"><![CDATA[		$query_start_timestamp = microtime(true);
+
+		$query_result = $this->adaptor->query($sql);
+
+		$execution_duration = microtime(true) - $query_start_timestamp;
+
+		$this->accumulated_db_duration += $execution_duration;
+		$this->executed_queries_count++;
+
+		$is_profiler_enabled = defined('CONFIG_DB_PROFILER_STATUS') ? CONFIG_DB_PROFILER_STATUS : 1;
+		$threshold_ms = defined('CONFIG_DB_PROFILER_THRESHOLD') ? (float)CONFIG_DB_PROFILER_THRESHOLD : 10.0;
+
+		if ($is_profiler_enabled && ($execution_duration * 1000) >= $threshold_ms) {
+			$trace_info = debug_backtrace(DEBUG_BACKTRACE_IGNORE_ARGS, 2);
+
+			$origin_file = isset($trace_info[0]['file']) ? $trace_info[0]['file'] : 'N/A';
+			$origin_caller = isset($trace_info[1]['class']) ? $trace_info[1]['class'] . '::' . $trace_info[1]['function'] : (isset($trace_info[1]['function']) ? $trace_info[1]['function'] : 'N/A');
+
+			$base_directory = str_replace('system/', '', DIR_SYSTEM);
+			$relative_path = str_replace(array($base_directory, DIR_MODIFICATION), array('', 'MODIFICATION/'), $origin_file);
+
+			$this->profile_records[] = array(
+				'statement' => $sql,
+				'duration'  => round($execution_duration * 1000, 2),
+				'origin'    => $relative_path . ' → ' . $origin_caller
+			);
+		}
+
+		return $query_result;]]></add>
+        </operation>
+
+        <operation>
+            <search><![CDATA[public function escape($value) {]]></search>
+            <add position="before"><![CDATA[	public function __destruct() {
+		if (empty($this->profile_records)) {
+			return;
+		}
+
+		$current_uri = isset($_SERVER['REQUEST_URI']) ? $_SERVER['REQUEST_URI'] : 'CLI / Cron';
+
+		if ($current_uri !== 'CLI / Cron' && defined('HTTP_SERVER') && defined('HTTPS_SERVER')) {
+			if (strpos($current_uri, '/admin/') !== false || (defined('DIR_APPLICATION') && strpos(DIR_APPLICATION, 'admin') !== false)) {
+				return;
+			}
+		}
+
+		$total_page_duration = round((microtime(true) - $this->connection_timestamp) * 1000, 2);
+		$total_db_duration = round($this->accumulated_db_duration * 1000, 2);
+
+		$report_buffer = "\n[DB PROFILER REPORT]\n";
+		$report_buffer .= "Request URI: " . $current_uri . "\n";
+		$report_buffer .= "Page Generation: ~" . $total_page_duration . " ms\n";
+		$report_buffer .= "Database Time: " . $total_db_duration . " ms\n";
+		$report_buffer .= "Total Queries: " . $this->executed_queries_count . "\n";
+		$report_buffer .= "Logged Queries: " . count($this->profile_records) . "\n\n";
+
+		$counter = 1;
+		foreach ($this->profile_records as $record) {
+			$report_buffer .= "--- QUERY #" . $counter . " ---\n";
+			$report_buffer .= "Duration: " . $record['duration'] . " ms\n";
+			$report_buffer .= "Caller: " . $record['origin'] . "\n";
+			$report_buffer .= "SQL: " . $record['statement'] . "\n\n";
+			$counter++;
+		}
+
+		$report_buffer .= "==================================================\n";
+
+		$target_logfile = DIR_LOGS . 'db_profiler.log';
+		if (file_exists($target_logfile) && filesize($target_logfile) > 5242880) {
+			file_put_contents($target_logfile, "--- LOG AUTOMATICALLY PURGED (EXCEEDED 5MB LIMIT) ---\n", FILE_LOCK_EX);
+		}
+
+		file_put_contents($target_logfile, $report_buffer, FILE_APPEND | FILE_LOCK_EX);
+	}
+
+]]></add>
+        </operation>
+    </file>
+
+    <!-- 4. Инициализация констант в startup.php (витрина и админка) -->
+    <file path="catalog/controller/startup/startup.php,admin/controller/startup/startup.php" error="skip">
+        <operation>
+            <search><![CDATA[if ($this->config->get('config_timezone')) {]]></search>
+            <add position="before"><![CDATA[		if (!defined('CONFIG_DB_PROFILER_STATUS')) {
+			define('CONFIG_DB_PROFILER_STATUS', $this->config->get('config_db_profiler_status') !== null ? (int)$this->config->get('config_db_profiler_status') : 1);
+			define('CONFIG_DB_PROFILER_THRESHOLD', $this->config->get('config_db_profiler_threshold') !== null ? (float)$this->config->get('config_db_profiler_threshold') : 10.0);
+		}
+]]></add>
+        </operation>
+    </file>
+
+    <!-- 5. Настройки в админке (setting.php) -->
+    <file path="admin/controller/setting/setting.php" error="skip">
+        <operation>
+            <search><![CDATA[if (isset($this->request->post['config_error_filename'])) {]]></search>
+            <add position="before"><![CDATA[		if (isset($this->request->post['config_db_profiler_status'])) {
+			$data['config_db_profiler_status'] = $this->request->post['config_db_profiler_status'];
+		} else {
+			$data['config_db_profiler_status'] = $this->config->get('config_db_profiler_status');
+		}
+
+		if (isset($this->request->post['config_db_profiler_threshold'])) {
+			$data['config_db_profiler_threshold'] = $this->request->post['config_db_profiler_threshold'];
+		} else {
+			$data['config_db_profiler_threshold'] = $this->config->get('config_db_profiler_threshold') !== null ? $this->config->get('config_db_profiler_threshold') : '10';
+		}
+]]></add>
+        </operation>
+    </file>
+
+    <!-- 6. Форма в админке (setting.twig) - Точное смещение offset="4" выносит новые блоки СНАРУЖИ контейнера form-group required -->
+    <file path="admin/view/template/setting/setting.twig" error="skip">
+        <operation>
+            <search><![CDATA[<input type="text" name="config_error_filename" value="{{ config_error_filename }}" placeholder="{{ entry_error_filename }}" id="input-error-filename" class="form-control" />]]></search>
+            <add position="after" offset="4"><![CDATA[
+                <div class="form-group">
+                  <label class="col-sm-2 control-label"><span data-toggle="tooltip" title="{{ help_db_profiler_status }}">{{ entry_db_profiler_status }}</span></label>
+                  <div class="col-sm-10">
+                    <label class="radio-inline"> {% if config_db_profiler_status %}
+                      <input type="radio" name="config_db_profiler_status" value="1" checked="checked" />
+                      {{ text_yes }}
+                      {% else %}
+                      <input type="radio" name="config_db_profiler_status" value="1" />
+                      {{ text_yes }}
+                      {% endif %} </label>
+                    <label class="radio-inline"> {% if not config_db_profiler_status %}
+                      <input type="radio" name="config_db_profiler_status" value="0" checked="checked" />
+                      {{ text_no }}
+                      {% else %}
+                      <input type="radio" name="config_db_profiler_status" value="0" />
+                      {{ text_no }}
+                      {% endif %}</label>
+                  </div>
+                </div>
+                <div class="form-group">
+                  <label class="col-sm-2 control-label" for="input-db-profiler-threshold"><span data-toggle="tooltip" title="{{ help_db_profiler_threshold }}">{{ entry_db_profiler_threshold }}</span></label>
+                  <div class="col-sm-10">
+                    <input type="text" name="config_db_profiler_threshold" value="{{ config_db_profiler_threshold }}" placeholder="10" id="input-db-profiler-threshold" class="form-control" />
+                  </div>
+                </div>
+]]></add>
+        </operation>
+    </file>
+
+    <!-- 7. Пункт меню в админке (column_left.php) -->
+    <file path="admin/controller/common/column_left.php" error="skip">
+        <operation>
+            <search><![CDATA[$this->url->link('tool/log', 'user_token=' . $this->session->data['user_token'], true),]]></search>
+            <add position="after" offset="2"><![CDATA[
+			if ($this->user->hasPermission('access', 'tool/sql_profiler')) {
+				$maintenance[] = array(
+					'name'	   => $this->language->get('text_sql_profiler'),
+					'href'     => $this->url->link('tool/sql_profiler', 'user_token=' . $this->session->data['user_token'], true),
+					'children' => array()
+				);
+			}
+]]></add>
+        </operation>
+    </file>
+</modification>
