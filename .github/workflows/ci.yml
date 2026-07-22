@@ -42,6 +42,9 @@ jobs:
       - name: Test SQL String Literal Sanitization Regex
         run: php tests/RegexTest.php
 
+      - name: Test AI Diagnostic Prompt Contract
+        run: php tests/AiPromptTest.php
+
       - name: Validate OCMOD Zip Archive Structure
         run: |
           php -r '
